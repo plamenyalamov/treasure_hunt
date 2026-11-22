@@ -76,8 +76,26 @@ export default function Menu({ label = "Menu", items, onSelect }) {
     close();
   };
 
+  const iconFor = (id) => {
+    const icons = {
+      quest: (
+        <path d="M3 5.5h6v5H3zM5 3.5h2v2H5zm0 7h2v2H5zM1.5 7.5h1.5M9 7.5h1.5" />
+      ),
+      map: (
+        <path d="m2 3 3-1 4 1 3-1v7l-3 1-4-1-3 1zm3-1v7m4-6v7" />
+      ),
+      inventory: (
+        <path d="M3 4h6v7H3zm1-2h4l1 2H3zm0 4h4m-4 2h4" />
+      ),
+      settings: (
+        <path d="M6 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 1v2m0 6v2M1 6h2m6 0h2M2.5 2.5l1.4 1.4m4.2 4.2 1.4 1.4m0-7-1.4 1.4m-4.2 4.2-1.4 1.4" />
+      ),
+    };
+    return icons[id] || <path d="M3 6h6M6 3v6" />;
+  };
+
   return (
-    <div className="menu" ref={rootRef}>
+    <div className={`menu ${open ? "is-open" : ""}`} ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -88,31 +106,55 @@ export default function Menu({ label = "Menu", items, onSelect }) {
         onClick={() => (open ? close() : openAt(0))}
         onKeyDown={onTriggerKeyDown}
       >
-        {label}
-        <svg className="menu-chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M2 4.5 6 8.5l4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <span className="menu-trigger-icon" aria-hidden="true">
+          <svg viewBox="0 0 12 12"><path d="M2 3h8v1H2zm0 3h8v1H2zm0 3h8v1H2z" /></svg>
+        </span>
+        <span className="menu-trigger-copy">
+          <span className="menu-trigger-kicker">Explorer</span>
+          <span className="menu-trigger-label">{label}</span>
+        </span>
+        <span className="menu-chevron" aria-hidden="true">◆</span>
       </button>
 
       {open && (
-        <ul id={menuId} className="menu-list" role="menu" onKeyDown={onMenuKeyDown}>
-          {items.map((item, i) => (
-            <li key={item.id} role="none">
-              <button
-                ref={(el) => (itemRefs.current[i] = el)}
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                tabIndex={i === active ? 0 : -1}
-                onClick={() => choose(item)}
-                onMouseEnter={() => setActive(i)}
-              >
-                <span className="menu-item-label">{item.label}</span>
-                {item.hint && <span className="menu-item-hint">{item.hint}</span>}
-              </button>
+        <>
+          <button
+            type="button"
+            className="menu-backdrop"
+            aria-label="Close game menu"
+            onClick={close}
+          />
+          <ul id={menuId} className="menu-list" role="menu" onKeyDown={onMenuKeyDown}>
+            <li className="menu-heading" role="presentation">
+              <span>Choose action</span>
+              <span className="menu-heading-rune">✦</span>
             </li>
-          ))}
-        </ul>
+            {items.map((item, i) => (
+              <li key={item.id} role="none">
+                <button
+                  ref={(el) => (itemRefs.current[i] = el)}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  tabIndex={i === active ? 0 : -1}
+                  onClick={() => choose(item)}
+                  onMouseEnter={() => setActive(i)}
+                >
+                  <span className="menu-item-icon" aria-hidden="true">
+                    <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="round">
+                      {iconFor(item.id)}
+                    </svg>
+                  </span>
+                  <span className="menu-item-copy">
+                    <span className="menu-item-label">{item.label}</span>
+                    {item.hint && <span className="menu-item-hint">{item.hint}</span>}
+                  </span>
+                  <span className="menu-item-arrow" aria-hidden="true">›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );
