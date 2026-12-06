@@ -3,6 +3,16 @@ import * as Phaser from 'phaser';
 
 export class Game extends Phaser.Scene
 {
+    mapWidth = 3072;
+    mapHeight = 2304;
+    riverWidth = 190;
+    riverPhase = 0;
+    riverPhase2 = 0;
+    bridges: Array<{ x: number; y: number }> = [];
+    featurePositions: Array<{ x: number; y: number; radius: number }> = [];
+    planePosition = { x: 0, y: 0 };
+    portPosition = { x: 0, y: 0 };
+    playerStart = { x: 480, y: 1900 };
     camera: Phaser.Cameras.Scene2D.Camera;
     player!: Phaser.Physics.Arcade.Sprite;
     cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -15,7 +25,7 @@ export class Game extends Phaser.Scene
     treasures!: Phaser.Physics.Arcade.StaticGroup;
     obstacles!: Phaser.Physics.Arcade.StaticGroup;
     collected = 0;
-    totalTreasures = 12;
+    totalTreasures = 20;
     treasureText!: Phaser.GameObjects.Text;
     modeText!: Phaser.GameObjects.Text;
 
@@ -30,7 +40,7 @@ export class Game extends Phaser.Scene
         this.camera = this.cameras.main;
         this.camera.setBackgroundColor(0x3d6b4a);
 
-        this.physics.world.setBounds(0, 0, 2048, 1536);
+        this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight);
         this.createTextures();
         this.createMap();
         this.createObstacles();
@@ -45,7 +55,7 @@ export class Game extends Phaser.Scene
         });
 
         this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
-        this.cameras.main.setBounds(0, 0, 2048, 1536);
+        this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
         this.cameras.main.setZoom(1);
 
         this.cursors = this.input.keyboard!.createCursorKeys();
@@ -120,100 +130,269 @@ export class Game extends Phaser.Scene
             rock.generateTexture('rock', 48, 48);
             rock.destroy();
         }
+
+        if (!this.textures.exists('crashed-plane'))
+        {
+            const plane = this.add.graphics();
+            plane.fillStyle(0x343b37);
+            plane.fillRect(42, 8, 36, 104);
+            plane.fillStyle(0x69736a);
+            plane.fillTriangle(4, 38, 116, 48, 42, 62);
+            plane.fillTriangle(22, 86, 96, 95, 42, 104);
+            plane.fillStyle(0x9a4935);
+            plane.fillRect(48, 18, 24, 8);
+            plane.fillStyle(0x252b28);
+            plane.fillCircle(60, 16, 8);
+            plane.generateTexture('crashed-plane', 120, 120);
+            plane.destroy();
+        }
+
+        if (!this.textures.exists('port'))
+        {
+            const port = this.add.graphics();
+            port.fillStyle(0x644b30);
+            port.fillRect(8, 54, 112, 22);
+            port.fillRect(28, 72, 15, 42);
+            port.fillRect(88, 72, 15, 42);
+            port.fillStyle(0x8e7048);
+            port.fillRect(18, 17, 58, 38);
+            port.fillStyle(0x5c4230);
+            port.fillTriangle(12, 19, 47, 0, 82, 19);
+            port.fillStyle(0x343b37);
+            port.fillRect(85, 35, 29, 19);
+            port.fillStyle(0xb59a68);
+            port.fillRect(28, 27, 12, 16);
+            port.fillRect(51, 27, 12, 16);
+            port.generateTexture('port', 128, 120);
+            port.destroy();
+        }
     }
 
     createMap ()
     {
+        this.riverPhase = Math.random() * Math.PI * 2;
+        this.riverPhase2 = Math.random() * Math.PI * 2;
+        this.bridges = [];
+        this.featurePositions = [];
+
         const map = this.make.graphics({ x: 0, y: 0 });
         map.fillStyle(0x5f805e);
-        map.fillRect(0, 0, 2048, 1536);
+        map.fillRect(0, 0, this.mapWidth, this.mapHeight);
 
-        for (let y = 0; y < 1536; y += 64)
+        for (let y = 0; y < this.mapHeight; y += 64)
         {
-            for (let x = 0; x < 2048; x += 64)
+            for (let x = 0; x < this.mapWidth; x += 64)
             {
-                const shade = ((x / 64 + y / 64) % 2 === 0) ? 0x668a61 : 0x5b8058;
+                const shade = Math.random() < 0.5 ? 0x668a61 : 0x5b8058;
                 map.fillStyle(shade);
                 map.fillRect(x, y, 64, 64);
 
-                if ((x * 7 + y * 3) % 5 === 0)
+                if (Math.random() < 0.34)
                 {
                     map.fillStyle(0x78936c, 0.35);
-                    map.fillCircle(x + 18, y + 22, 3);
-                    map.fillCircle(x + 44, y + 48, 2);
+                    map.fillCircle(x + Math.random() * 64, y + Math.random() * 64, 2 + Math.random() * 3);
                 }
             }
         }
 
-        // Wide path across the island.
-        map.fillStyle(0xb5a875);
-        map.fillRect(0, 680, 2048, 150);
-        map.fillStyle(0xc7b986);
-        map.fillRect(0, 710, 2048, 90);
+        this.drawRailroad(map);
 
-        // Secondary path.
-        map.fillStyle(0xb0a36f);
-        map.fillRect(930, 0, 130, 1536);
-        map.fillStyle(0xc1b485);
-        map.fillRect(958, 0, 74, 1536);
+        const riverPoints = [];
+        for (let x = 0; x <= this.mapWidth; x += 48)
+        {
+            riverPoints.push({ x, y: this.riverCenterY(x) });
+        }
+        this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, 0x9b8659);
+        this.drawRiverStroke(map, riverPoints, this.riverWidth, 0x397d83);
+        this.drawRiverStroke(map, riverPoints, 14, 0x78aaa3, 0.65);
 
-        // Pond and shoreline.
-        map.fillStyle(0x9b8659);
-        map.fillEllipse(1640, 390, 520, 330);
-        map.fillStyle(0x4d7f79);
-        map.fillEllipse(1640, 390, 470, 280);
-        map.fillStyle(0x79a59a, 0.75);
-        map.fillEllipse(1590, 350, 150, 50);
+        this.bridges = [this.mapWidth * 0.31, this.mapWidth * 0.69].map((x) => ({
+            x,
+            y: this.riverCenterY(x)
+        }));
+        this.drawBridges(map);
 
-        map.generateTexture('island-map', 2048, 1536);
+        if (this.textures.exists('island-map'))
+        {
+            this.textures.remove('island-map');
+        }
+        map.generateTexture('island-map', this.mapWidth, this.mapHeight);
         map.destroy();
 
-        this.add.image(1024, 768, 'island-map').setDepth(-10);
+        this.add.image(this.mapWidth / 2, this.mapHeight / 2, 'island-map').setDepth(-10);
+    }
+
+    riverCenterY (x: number)
+    {
+        return this.mapHeight * 0.5 +
+            Math.sin(x / 360 + this.riverPhase) * 125 +
+            Math.sin(x / 850 + this.riverPhase2) * 90;
+    }
+
+    drawRiverStroke (
+        graphics: Phaser.GameObjects.Graphics,
+        points: Array<{ x: number; y: number }>,
+        width: number,
+        color: number,
+        alpha = 1
+    )
+    {
+        graphics.lineStyle(width, color, alpha);
+        graphics.beginPath();
+        graphics.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach(point => graphics.lineTo(point.x, point.y));
+        graphics.strokePath();
+    }
+
+    drawBridges (map: Phaser.GameObjects.Graphics)
+    {
+        const deckWidth = 112;
+        const deckLength = this.riverWidth + 150;
+        for (const bridge of this.bridges)
+        {
+            map.fillStyle(0x463c2d);
+            map.fillRect(bridge.x - deckWidth / 2 - 8, bridge.y - deckLength / 2 - 8, deckWidth + 16, deckLength + 16);
+            map.fillStyle(0x8a7049);
+            map.fillRect(bridge.x - deckWidth / 2, bridge.y - deckLength / 2, deckWidth, deckLength);
+            map.fillStyle(0x604c34);
+            map.fillRect(bridge.x - deckWidth / 2 + 8, bridge.y - deckLength / 2, 8, deckLength);
+            map.fillRect(bridge.x + deckWidth / 2 - 16, bridge.y - deckLength / 2, 8, deckLength);
+
+            map.lineStyle(3, 0x59462f, 0.9);
+            for (let y = bridge.y - deckLength / 2 + 8; y < bridge.y + deckLength / 2; y += 18)
+            {
+                map.lineBetween(bridge.x - deckWidth / 2 + 18, y, bridge.x + deckWidth / 2 - 18, y);
+            }
+        }
+    }
+
+    drawRailroad (map: Phaser.GameObjects.Graphics)
+    {
+        let previousY = 0;
+        let previousX = this.mapWidth * 0.48;
+        for (let y = 0; y <= this.mapHeight; y += 28)
+        {
+            const x = this.mapWidth * 0.48 + Math.sin(y / 290 + this.riverPhase2) * 150;
+            map.lineStyle(5, 0x514638, 0.95);
+            if (y > 0)
+            {
+                map.lineBetween(previousX - 13, previousY, x - 13, y);
+                map.lineBetween(previousX + 13, previousY, x + 13, y);
+            }
+            map.lineStyle(4, 0x786447, 0.95);
+            map.lineBetween(x - 25, y, x + 25, y);
+            previousX = x;
+            previousY = y;
+        }
+    }
+
+    randomLandPosition ()
+    {
+        for (let attempt = 0; attempt < 600; attempt++)
+        {
+            const position = {
+                x: 90 + Math.random() * (this.mapWidth - 180),
+                y: 90 + Math.random() * (this.mapHeight - 180)
+            };
+            if (Math.abs(position.y - this.riverCenterY(position.x)) > this.riverWidth / 2 + 70)
+            {
+                return position;
+            }
+        }
+
+        return { x: this.mapWidth * 0.9, y: this.mapHeight * 0.85 };
+    }
+
+    randomPortPosition ()
+    {
+        for (let attempt = 0; attempt < 200; attempt++)
+        {
+            const x = this.mapWidth * (0.08 + Math.random() * 0.84);
+            if (this.bridges.some(bridge => Math.abs(bridge.x - x) < 180)) continue;
+
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const position = {
+                x,
+                y: this.riverCenterY(x) + side * (this.riverWidth / 2 + 118)
+            };
+            if (Phaser.Math.Distance.Between(
+                position.x, position.y, this.planePosition.x, this.planePosition.y
+            ) > 220)
+            {
+                return position;
+            }
+        }
+
+        return this.randomLandPosition();
+    }
+
+    isNearFeature (x: number, y: number, distance: number)
+    {
+        return this.featurePositions.some(feature =>
+            Phaser.Math.Distance.Between(x, y, feature.x, feature.y) < distance + feature.radius
+        );
+    }
+
+    addLandmark (position: { x: number; y: number }, texture: string, width: number, height: number, bodyWidth: number, bodyHeight: number)
+    {
+        const landmark = this.obstacles.create(position.x, position.y, texture) as Phaser.Physics.Arcade.Sprite;
+        landmark.setDisplaySize(width, height);
+        landmark.setSize(bodyWidth, bodyHeight);
+        landmark.setDepth(position.y);
+        landmark.refreshBody();
     }
 
     createObstacles ()
     {
         this.obstacles = this.physics.add.staticGroup();
-        const blockedAreas = [
-            { x: 1640, y: 390, width: 520, height: 330 },
-            { x: 930, y: 680, width: 150, height: 150 }
-        ];
+        this.planePosition = this.randomLandPosition();
+        this.portPosition = this.randomPortPosition();
+        this.featurePositions.push(
+            { ...this.playerStart, radius: 100 },
+            { ...this.planePosition, radius: 120 },
+            { ...this.portPosition, radius: 120 }
+        );
 
-        const positions = [
-            [180, 220], [310, 300], [520, 180], [680, 410], [150, 540],
-            [390, 620], [760, 260], [820, 560], [1120, 220], [1280, 340],
-            [1400, 610], [1740, 760], [1880, 980], [1560, 1180], [1320, 1380],
-            [1120, 1120], [820, 1260], [560, 1080], [250, 1280], [180, 920],
-            [430, 900], [720, 950], [1200, 760], [1460, 950], [1780, 1320]
-        ];
+        this.addLandmark(this.planePosition, 'crashed-plane', 120, 120, 86, 76);
+        this.addLandmark(this.portPosition, 'port', 128, 120, 112, 95);
 
-        for (const [x, y] of positions)
+        for (let i = 0; i < 115; i++)
         {
-            const inPond = blockedAreas.some(area =>
-                x > area.x - area.width / 2 - 40 &&
-                x < area.x + area.width / 2 + 40 &&
-                y > area.y - area.height / 2 - 40 &&
-                y < area.y + area.height / 2 + 40
-            );
-            if (inPond) continue;
+            const position = this.randomLandPosition();
+            if (this.isNearFeature(position.x, position.y, 74)) continue;
 
-            const isRock = (x + y) % 3 === 0;
-            const obstacle = this.obstacles.create(x, y, isRock ? 'rock' : 'tree') as Phaser.Physics.Arcade.Sprite;
-            obstacle.setDepth(y);
+            const isRock = Math.random() < 0.34;
+            const obstacle = this.obstacles.create(position.x, position.y, isRock ? 'rock' : 'tree') as Phaser.Physics.Arcade.Sprite;
+            obstacle.setDepth(position.y);
             obstacle.refreshBody();
+            this.featurePositions.push({ ...position, radius: isRock ? 32 : 40 });
+        }
+
+        for (let x = 20; x < this.mapWidth; x += 42)
+        {
+            if (this.bridges.some(bridge => Math.abs(bridge.x - x) < 48)) continue;
+            const blocker = this.obstacles.create(x, this.riverCenterY(x), 'rock') as Phaser.Physics.Arcade.Sprite;
+            blocker.setDisplaySize(48, this.riverWidth);
+            blocker.setVisible(false);
+            blocker.refreshBody();
         }
     }
 
     createTreasures ()
     {
         this.treasures = this.physics.add.staticGroup();
-        const positions = [
-            [220, 340], [430, 190], [700, 520], [870, 810],
-            [1080, 300], [1210, 620], [1360, 840], [1510, 1300],
-            [1780, 1080], [1880, 720], [620, 1390], [300, 1120]
-        ];
+        const positions: Array<{ x: number; y: number }> = [];
+        for (let attempts = 0; positions.length < this.totalTreasures && attempts < 1200; attempts++)
+        {
+            const position = this.randomLandPosition();
+            if (this.isNearFeature(position.x, position.y, 90)) continue;
+            if (positions.some(treasure => Phaser.Math.Distance.Between(
+                treasure.x, treasure.y, position.x, position.y
+            ) < 190)) continue;
+            positions.push(position);
+        }
 
-        positions.forEach(([x, y], index) =>
+        positions.forEach(({ x, y }, index) =>
         {
             const treasure = this.treasures.create(x, y, 'treasure') as Phaser.Physics.Arcade.Sprite;
             treasure.setData('index', index);
@@ -235,7 +414,7 @@ export class Game extends Phaser.Scene
 
     createPlayer ()
     {
-        this.player = this.physics.add.sprite(512, 755, 'player');
+        this.player = this.physics.add.sprite(this.playerStart.x, this.playerStart.y, 'player');
         this.player.setCollideWorldBounds(true);
         this.player.setDepth(1000);
         this.player.setCircle(13, 3, 3);
