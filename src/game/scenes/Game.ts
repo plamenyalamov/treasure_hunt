@@ -1,6 +1,11 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 
+type ClueSite = {
+    position: { x: number; y: number };
+    riddle: string;
+};
+
 export class Game extends Phaser.Scene
 {
     mapWidth = 3072;
@@ -12,7 +17,9 @@ export class Game extends Phaser.Scene
     featurePositions: Array<{ x: number; y: number; radius: number }> = [];
     planePosition = { x: 0, y: 0 };
     portPosition = { x: 0, y: 0 };
+    villagePosition = { x: 0, y: 0 };
     playerStart = { x: 480, y: 1900 };
+    totalHints = 5;
     camera: Phaser.Cameras.Scene2D.Camera;
     player!: Phaser.Physics.Arcade.Sprite;
     cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -22,12 +29,19 @@ export class Game extends Phaser.Scene
         S: Phaser.Input.Keyboard.Key;
         D: Phaser.Input.Keyboard.Key;
     };
-    treasures!: Phaser.Physics.Arcade.StaticGroup;
+    collectibles!: Phaser.Physics.Arcade.StaticGroup;
     obstacles!: Phaser.Physics.Arcade.StaticGroup;
-    collected = 0;
-    totalTreasures = 20;
-    treasureText!: Phaser.GameObjects.Text;
+    hintsFound = 0;
+    clueSites: ClueSite[] = [];
+    clueRoute: ClueSite[] = [];
+    hintPositions: Array<{ x: number; y: number }> = [];
+    finalTreasurePosition = { x: 0, y: 0 };
+    gameStarted = false;
+    gameComplete = false;
+    hintCounter!: Phaser.GameObjects.Text;
+    hintStatus!: Phaser.GameObjects.Text;
     modeText!: Phaser.GameObjects.Text;
+    startOverlay!: Phaser.GameObjects.Container;
 
     constructor ()
     {
@@ -36,7 +50,9 @@ export class Game extends Phaser.Scene
 
     create ()
     {
-        this.collected = 0;
+        this.hintsFound = 0;
+        this.gameStarted = false;
+        this.gameComplete = false;
         this.camera = this.cameras.main;
         this.camera.setBackgroundColor(0x3d6b4a);
 
@@ -44,14 +60,15 @@ export class Game extends Phaser.Scene
         this.createTextures();
         this.createMap();
         this.createObstacles();
-        this.createTreasures();
+        this.createHints();
         this.createPlayer();
         this.createHud();
+        this.createStartOverlay();
 
         this.physics.add.collider(this.player, this.obstacles);
-        this.physics.add.overlap(this.player, this.treasures, (_player, treasure) =>
+        this.physics.add.overlap(this.player, this.collectibles, (_player, collectible) =>
         {
-            this.collectTreasure(treasure as Phaser.Physics.Arcade.Sprite);
+            this.collectCollectible(collectible as Phaser.Physics.Arcade.Sprite);
         });
 
         this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
@@ -66,6 +83,7 @@ export class Game extends Phaser.Scene
             D: Phaser.Input.Keyboard.KeyCodes.D
         }) as typeof this.moveKeys;
 
+        this.input.keyboard!.on('keydown', this.handleStartKey, this);
         this.input.keyboard!.on('keydown-ESC', () =>
         {
             this.scene.start('MainMenu');
@@ -103,6 +121,25 @@ export class Game extends Phaser.Scene
             treasure.fillStyle(0x4c3920);
             treasure.fillRect(14, 11, 4, 7);
             treasure.generateTexture('treasure', 32, 32);
+            treasure.destroy();
+        }
+
+        if (!this.textures.exists('final-treasure'))
+        {
+            const treasure = this.add.graphics();
+            treasure.fillStyle(0x4c3920);
+            treasure.fillRect(4, 24, 56, 35);
+            treasure.fillStyle(0xe1bb66);
+            treasure.fillRect(8, 20, 48, 34);
+            treasure.fillStyle(0xffd978);
+            treasure.fillRect(8, 20, 48, 10);
+            treasure.fillStyle(0xb68135);
+            treasure.fillRect(8, 33, 48, 5);
+            treasure.fillStyle(0x69451f);
+            treasure.fillRect(29, 31, 7, 17);
+            treasure.fillStyle(0xffe6a0);
+            treasure.fillCircle(32, 39, 3);
+            treasure.generateTexture('final-treasure', 64, 64);
             treasure.destroy();
         }
 
@@ -165,6 +202,24 @@ export class Game extends Phaser.Scene
             port.fillRect(51, 27, 12, 16);
             port.generateTexture('port', 128, 120);
             port.destroy();
+        }
+
+        if (!this.textures.exists('village-house'))
+        {
+            const house = this.add.graphics();
+            house.fillStyle(0x4c3928);
+            house.fillRect(12, 27, 40, 31);
+            house.fillStyle(0x9a6841);
+            house.fillTriangle(6, 30, 32, 7, 58, 30);
+            house.fillStyle(0xc5a16b);
+            house.fillRect(15, 31, 34, 24);
+            house.fillStyle(0x4b3930);
+            house.fillRect(28, 41, 9, 17);
+            house.fillStyle(0x9bc0b2);
+            house.fillRect(18, 35, 7, 8);
+            house.fillRect(39, 35, 7, 8);
+            house.generateTexture('village-house', 64, 64);
+            house.destroy();
         }
     }
 
@@ -248,14 +303,24 @@ export class Game extends Phaser.Scene
     {
         const deckWidth = 112;
         const deckLength = this.riverWidth + 150;
-        for (const bridge of this.bridges)
+        this.bridges.forEach((bridge, index) =>
         {
             map.fillStyle(0x463c2d);
             map.fillRect(bridge.x - deckWidth / 2 - 8, bridge.y - deckLength / 2 - 8, deckWidth + 16, deckLength + 16);
             map.fillStyle(0x8a7049);
             map.fillRect(bridge.x - deckWidth / 2, bridge.y - deckLength / 2, deckWidth, deckLength);
             map.fillStyle(0x604c34);
-            map.fillRect(bridge.x - deckWidth / 2 + 8, bridge.y - deckLength / 2, 8, deckLength);
+            const railX = bridge.x - deckWidth / 2 + 8;
+            if (index === 0)
+            {
+                const gap = 22;
+                map.fillRect(railX, bridge.y - deckLength / 2, 8, deckLength / 2 - gap / 2);
+                map.fillRect(railX, bridge.y + gap / 2, 8, deckLength / 2 - gap / 2);
+            }
+            else
+            {
+                map.fillRect(railX, bridge.y - deckLength / 2, 8, deckLength);
+            }
             map.fillRect(bridge.x + deckWidth / 2 - 16, bridge.y - deckLength / 2, 8, deckLength);
 
             map.lineStyle(3, 0x59462f, 0.9);
@@ -263,7 +328,7 @@ export class Game extends Phaser.Scene
             {
                 map.lineBetween(bridge.x - deckWidth / 2 + 18, y, bridge.x + deckWidth / 2 - 18, y);
             }
-        }
+        });
     }
 
     drawRailroad (map: Phaser.GameObjects.Graphics)
@@ -272,7 +337,7 @@ export class Game extends Phaser.Scene
         let previousX = this.mapWidth * 0.48;
         for (let y = 0; y <= this.mapHeight; y += 28)
         {
-            const x = this.mapWidth * 0.48 + Math.sin(y / 290 + this.riverPhase2) * 150;
+            const x = this.railroadCenterX(y);
             map.lineStyle(5, 0x514638, 0.95);
             if (y > 0)
             {
@@ -284,6 +349,11 @@ export class Game extends Phaser.Scene
             previousX = x;
             previousY = y;
         }
+    }
+
+    railroadCenterX (y: number)
+    {
+        return this.mapWidth * 0.48 + Math.sin(y / 290 + this.riverPhase2) * 150;
     }
 
     randomLandPosition ()
@@ -352,9 +422,22 @@ export class Game extends Phaser.Scene
             { ...this.planePosition, radius: 120 },
             { ...this.portPosition, radius: 120 }
         );
+        this.bridges.forEach(bridge =>
+        {
+            this.featurePositions.push({ ...bridge, radius: 100 });
+        });
+
+        this.villagePosition = this.randomVillagePosition();
+        this.featurePositions.push({ ...this.villagePosition, radius: 160 });
 
         this.addLandmark(this.planePosition, 'crashed-plane', 120, 120, 86, 76);
         this.addLandmark(this.portPosition, 'port', 128, 120, 112, 95);
+        this.addVillage();
+        this.clueSites = this.createClueSites();
+        this.clueSites.forEach(site =>
+        {
+            this.featurePositions.push({ ...site.position, radius: 70 });
+        });
 
         for (let i = 0; i < 115; i++)
         {
@@ -378,38 +461,176 @@ export class Game extends Phaser.Scene
         }
     }
 
-    createTreasures ()
+    randomVillagePosition ()
     {
-        this.treasures = this.physics.add.staticGroup();
-        const positions: Array<{ x: number; y: number }> = [];
-        for (let attempts = 0; positions.length < this.totalTreasures && attempts < 1200; attempts++)
+        for (let attempt = 0; attempt < 400; attempt++)
         {
             const position = this.randomLandPosition();
-            if (this.isNearFeature(position.x, position.y, 90)) continue;
-            if (positions.some(treasure => Phaser.Math.Distance.Between(
-                treasure.x, treasure.y, position.x, position.y
-            ) < 190)) continue;
-            positions.push(position);
+            if (this.isNearFeature(position.x, position.y, 160)) continue;
+            if (Math.abs(position.x - this.railroadCenterX(position.y)) < 150) continue;
+            return position;
         }
 
-        positions.forEach(({ x, y }, index) =>
+        return this.randomLandPosition();
+    }
+
+    addVillage ()
+    {
+        this.add.ellipse(this.villagePosition.x, this.villagePosition.y, 128, 100, 0xb09d73)
+            .setStrokeStyle(3, 0x6c5a3f)
+            .setDepth(this.villagePosition.y - 1);
+        this.add.ellipse(this.villagePosition.x, this.villagePosition.y, 98, 72, 0xc3b184)
+            .setStrokeStyle(2, 0xd6c696)
+            .setDepth(this.villagePosition.y);
+
+        const houses = [
+            { x: this.villagePosition.x - 68, y: this.villagePosition.y - 46 },
+            { x: this.villagePosition.x + 68, y: this.villagePosition.y - 46 },
+            { x: this.villagePosition.x, y: this.villagePosition.y + 72 }
+        ];
+        houses.forEach(position =>
         {
-            const treasure = this.treasures.create(x, y, 'treasure') as Phaser.Physics.Arcade.Sprite;
-            treasure.setData('index', index);
-            treasure.setDepth(y);
-            treasure.refreshBody();
-
-            this.tweens.add({
-                targets: treasure,
-                y: y - 7,
-                duration: 700,
-                yoyo: true,
-                repeat: -1,
-                ease: 'Sine.easeInOut'
-            });
+            this.addLandmark(position, 'village-house', 68, 68, 44, 38);
         });
+    }
 
-        this.totalTreasures = positions.length;
+    createClueSites (): ClueSite[]
+    {
+        const riverPosition = this.randomRiverBankPosition();
+        const railroadPosition = this.randomRailroadPosition();
+        const planePosition = this.findPlaneCluePosition();
+
+        return [
+            {
+                position: riverPosition,
+                riddle: 'Where blue water parts the island and a tawny bank curls around the bend, seek the glint beside the reeds.'
+            },
+            {
+                position: railroadPosition,
+                riddle: 'Follow the abandoned iron rails, where weathered sleepers stitch the green together. A scrap waits close by.'
+            },
+            {
+                position: planePosition,
+                riddle: 'Near the fallen bird of iron, its broken wings spread across the grass, a clue waits in the shadow of the wreck.'
+            },
+            {
+                position: { x: this.bridges[0].x, y: this.bridges[0].y },
+                riddle: 'At the timber crossing where one guardrail breaks its line, search the planks above the running water.'
+            },
+            {
+                position: { x: this.bridges[1].x, y: this.bridges[1].y },
+                riddle: 'Seek the sturdy timber span, its twin rails marching across the river above the blue current.'
+            },
+            {
+                position: { ...this.villagePosition },
+                riddle: 'Three little rooftops gather around a quiet square. Search the bare heart of that tiny village.'
+            }
+        ];
+    }
+
+    randomRiverBankPosition ()
+    {
+        for (let attempt = 0; attempt < 200; attempt++)
+        {
+            const x = 150 + Math.random() * (this.mapWidth - 300);
+            if (this.bridges.some(bridge => Math.abs(bridge.x - x) < 190)) continue;
+
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const position = {
+                x,
+                y: this.riverCenterY(x) + side * (this.riverWidth / 2 + 72)
+            };
+            if (position.y < 90 || position.y > this.mapHeight - 90) continue;
+            if (!this.isNearFeature(position.x, position.y, 35)) return position;
+        }
+
+        const x = this.mapWidth * 0.12;
+        return { x, y: this.riverCenterY(x) + this.riverWidth / 2 + 72 };
+    }
+
+    randomRailroadPosition ()
+    {
+        for (let attempt = 0; attempt < 400; attempt++)
+        {
+            const y = 100 + Math.random() * (this.mapHeight - 200);
+            const position = { x: this.railroadCenterX(y) + 60, y };
+            if (Math.abs(y - this.riverCenterY(position.x)) < this.riverWidth / 2 + 75) continue;
+            if (!this.isNearFeature(position.x, position.y, 35)) return position;
+        }
+
+        const y = 300;
+        return { x: this.railroadCenterX(y) + 60, y };
+    }
+
+    findPlaneCluePosition ()
+    {
+        const offsets = [
+            { x: 175, y: 0 },
+            { x: -175, y: 0 },
+            { x: 0, y: 175 },
+            { x: 0, y: -175 }
+        ];
+        const position = offsets
+            .map(offset => ({ x: this.planePosition.x + offset.x, y: this.planePosition.y + offset.y }))
+            .find(candidate =>
+                candidate.x > 80 &&
+                candidate.x < this.mapWidth - 80 &&
+                candidate.y > 80 &&
+                candidate.y < this.mapHeight - 80 &&
+                !this.isNearFeature(candidate.x, candidate.y, 25)
+            );
+
+        return position || {
+            x: Math.min(this.mapWidth - 100, this.planePosition.x + 175),
+            y: this.planePosition.y
+        };
+    }
+
+    createHints ()
+    {
+        this.collectibles = this.physics.add.staticGroup();
+        this.clueRoute = this.clueSites.slice();
+        for (let index = this.clueRoute.length - 1; index > 0; index--)
+        {
+            const swapIndex = Math.floor(Math.random() * (index + 1));
+            [this.clueRoute[index], this.clueRoute[swapIndex]] = [this.clueRoute[swapIndex], this.clueRoute[index]];
+        }
+
+        this.hintPositions = this.clueRoute.slice(0, this.totalHints).map(site => site.position);
+        this.finalTreasurePosition = this.clueRoute[this.totalHints].position;
+        this.revealHint(0);
+    }
+
+    revealHint (index: number)
+    {
+        const position = this.hintPositions[index];
+        if (!position) return;
+
+        const hint = this.collectibles.create(position.x, position.y, 'treasure') as Phaser.Physics.Arcade.Sprite;
+        hint.setData('type', 'hint');
+        hint.setDepth(position.y);
+        hint.refreshBody();
+
+        this.tweens.add({
+            targets: hint,
+            y: position.y - 7,
+            duration: 700,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+    }
+
+    revealFinalTreasure ()
+    {
+        const treasure = this.collectibles.create(
+            this.finalTreasurePosition.x, this.finalTreasurePosition.y, 'final-treasure'
+        ) as Phaser.Physics.Arcade.Sprite;
+        treasure.setDisplaySize(84, 84);
+        treasure.setSize(64, 48);
+        treasure.setData('type', 'final-treasure');
+        treasure.setDepth(this.finalTreasurePosition.y);
+        treasure.refreshBody();
     }
 
     createPlayer ()
@@ -423,25 +644,33 @@ export class Game extends Phaser.Scene
     createHud ()
     {
         const mode = this.registry.get('gameMode') === 'multi' ? 'MULTIPLAYER' : 'SINGLEPLAYER';
-        this.add.rectangle(512, 58, 318, 72, 0x102119, 0.9)
+        this.add.rectangle(512, 70, 720, 132, 0x102119, 0.9)
             .setOrigin(0.5)
             .setScrollFactor(0)
-            .setDepth(2000);
+            .setDepth(5000);
 
-        this.modeText = this.add.text(512, 38, mode, {
+        this.modeText = this.add.text(512, 20, mode, {
             fontFamily: 'Arial, sans-serif',
             fontSize: '13px',
             color: '#c1cdaa',
             letterSpacing: 2,
             align: 'center'
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(2001);
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.treasureText = this.add.text(512, 66, `Treasures  0 / ${this.totalTreasures}`, {
+        this.hintCounter = this.add.text(512, 48, `Hints  0 / ${this.totalHints}`, {
             fontFamily: 'Arial Black, sans-serif',
-            fontSize: '24px',
+            fontSize: '21px',
             color: '#f4d78b',
             align: 'center'
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(2001);
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
+
+        this.hintStatus = this.add.text(512, 88, this.clueRoute[0].riddle, {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '12px',
+            color: '#edf1df',
+            align: 'center',
+            wordWrap: { width: 680 }
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
         this.add.text(512, 736, 'WASD / ARROWS  Move     ESC  Menu', {
             fontFamily: 'Arial, sans-serif',
@@ -450,23 +679,135 @@ export class Game extends Phaser.Scene
             backgroundColor: '#102119cc',
             padding: { x: 12, y: 7 },
             align: 'center'
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(2001);
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
     }
 
-    collectTreasure (treasure: Phaser.Physics.Arcade.Sprite)
+    createStartOverlay ()
     {
-        if (!treasure.active) return;
+        this.startOverlay = this.add.container(512, 384);
+        this.startOverlay.add([
+            this.add.rectangle(0, 0, 1024, 768, 0x07100c, 0.72),
+            this.add.rectangle(0, 0, 700, 420, 0xc5ad75),
+            this.add.rectangle(0, 0, 690, 410, 0x1d3027),
+            this.add.text(0, -157, 'WELCOME TO THE HUNT', {
+                fontFamily: 'Arial Black, sans-serif',
+                fontSize: '32px',
+                color: '#f4e9c7',
+                align: 'center'
+            }).setOrigin(0.5),
+            this.add.text(0, -104, 'Find each hidden hint; every riddle leads to the next landmark.', {
+                fontFamily: 'Arial, sans-serif',
+                fontSize: '17px',
+                color: '#d5ddcb',
+                align: 'center'
+            }).setOrigin(0.5),
+            this.add.text(0, -52, 'Move with WASD or the Arrow keys', {
+                fontFamily: 'Arial Black, sans-serif',
+                fontSize: '21px',
+                color: '#f4d78b',
+                align: 'center'
+            }).setOrigin(0.5),
+            this.add.text(0, 4, 'FIRST RIDDLE', {
+                fontFamily: 'Arial, sans-serif',
+                fontSize: '14px',
+                color: '#c1cdaa',
+                letterSpacing: 3,
+                align: 'center'
+            }).setOrigin(0.5),
+            this.add.text(0, 57, this.clueRoute[0].riddle, {
+                fontFamily: 'Arial, sans-serif',
+                fontSize: '18px',
+                color: '#f1ead5',
+                align: 'center',
+                wordWrap: { width: 580 }
+            }).setOrigin(0.5),
+            this.add.text(0, 159, 'Press WASD or any Arrow key to start', {
+                fontFamily: 'Arial Black, sans-serif',
+                fontSize: '20px',
+                color: '#ffe28a',
+                align: 'center'
+            }).setOrigin(0.5)
+        ]);
+        this.startOverlay.setScrollFactor(0);
+        this.startOverlay.setDepth(6000);
+    }
 
-        treasure.disableBody(true, true);
-        this.collected++;
-        this.treasureText.setText(`Treasures  ${this.collected} / ${this.totalTreasures}`);
+    handleStartKey (event: KeyboardEvent)
+    {
+        if (this.gameStarted || ![
+            'KeyW', 'KeyA', 'KeyS', 'KeyD',
+            'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
+        ].includes(event.code))
+        {
+            return;
+        }
 
-        const message = this.add.text(this.player.x, this.player.y - 40, '+ Treasure', {
+        this.gameStarted = true;
+        this.startOverlay.destroy();
+        this.input.keyboard!.off('keydown', this.handleStartKey, this);
+    }
+
+    collectCollectible (collectible: Phaser.Physics.Arcade.Sprite)
+    {
+        if (!collectible.active || this.gameComplete) return;
+
+        collectible.disableBody(true, true);
+
+        if (collectible.getData('type') === 'hint')
+        {
+            this.hintsFound++;
+            this.hintCounter.setText(`Hints  ${this.hintsFound} / ${this.totalHints}`);
+
+            if (this.hintsFound < this.hintPositions.length)
+            {
+                const nextRiddle = this.clueRoute[this.hintsFound].riddle;
+                this.revealHint(this.hintsFound);
+                this.hintStatus.setText(nextRiddle);
+                this.showMessage('A new riddle is revealed!', '#ffe28a');
+            }
+            else
+            {
+                const treasureRiddle = this.clueRoute[this.hintsFound].riddle;
+                this.revealFinalTreasure();
+                this.hintStatus.setText(treasureRiddle);
+                this.showMessage('The final riddle points to the treasure!', '#ffe28a');
+            }
+
+            return;
+        }
+
+        this.gameComplete = true;
+        this.player.setVelocity(0, 0);
+        this.hintStatus.setText('Treasure found!');
+        this.showMessage('You found the treasure!', '#ffe28a');
+
+        this.add.rectangle(512, 384, 510, 150, 0x101b16, 0.94)
+            .setScrollFactor(0)
+            .setDepth(3000);
+        this.add.text(512, 365, 'Island complete!', {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '38px',
+            color: '#ffe28a',
+            align: 'center'
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.add.text(512, 420, 'You found the treasure!', {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '18px',
+            color: '#d5ddcb',
+            align: 'center'
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+    }
+
+    showMessage (text: string, color: string)
+    {
+        const message = this.add.text(this.player.x, this.player.y - 40, text, {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '18px',
-            color: '#ffe28a',
+            color,
             stroke: '#2e2819',
-            strokeThickness: 4
+            strokeThickness: 4,
+            wordWrap: { width: 300 },
+            align: 'center'
         }).setOrigin(0.5).setDepth(2000);
 
         this.tweens.add({
@@ -476,30 +817,16 @@ export class Game extends Phaser.Scene
             duration: 900,
             onComplete: () => message.destroy()
         });
-
-        if (this.collected === this.totalTreasures)
-        {
-            this.add.rectangle(512, 384, 510, 150, 0x101b16, 0.94)
-                .setScrollFactor(0)
-                .setDepth(3000);
-            this.add.text(512, 365, 'Island complete!', {
-                fontFamily: 'Arial Black, sans-serif',
-                fontSize: '38px',
-                color: '#ffe28a',
-                align: 'center'
-            }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
-            this.add.text(512, 420, 'All treasures collected', {
-                fontFamily: 'Arial, sans-serif',
-                fontSize: '18px',
-                color: '#d5ddcb',
-                align: 'center'
-            }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
-        }
     }
 
     update ()
     {
-        if (!this.player) return;
+        if (!this.player || this.gameComplete) return;
+        if (!this.gameStarted)
+        {
+            this.player.setVelocity(0, 0);
+            return;
+        }
 
         const left = this.cursors.left.isDown || this.moveKeys.A.isDown;
         const right = this.cursors.right.isDown || this.moveKeys.D.isDown;
