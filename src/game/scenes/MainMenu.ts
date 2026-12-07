@@ -78,6 +78,7 @@ export class MainMenu extends Scene
         this.menuButtons.forEach((button, index) =>
         {
             button.setPosition(centerX, buttonStartY + index * buttonSpacing);
+            button.setData('baseScale', scale);
             button.setScale(scale);
         });
 
@@ -97,32 +98,58 @@ export class MainMenu extends Scene
     createMenuButton (label: string, action: () => void)
     {
         const container = this.add.container(0, 0);
-        const shadow = this.add.rectangle(3, 5, 390, 58, 0x08100c, 0.72);
-        const border = this.add.rectangle(0, 0, 390, 58, 0xc5ad75);
-        const fill = this.add.rectangle(0, 0, 382, 50, 0x27382f);
+        const shadow = this.add.graphics();
+        shadow.fillStyle(0x050c16, 0.35);
+        shadow.fillRoundedRect(-192, -23, 390, 58, 14);
+        const face = this.add.graphics();
         const text = this.add.text(0, -1, label, {
             fontFamily: 'Arial, sans-serif',
             fontSize: '25px',
-            color: '#f1ead5',
+            color: '#fff3d8',
             align: 'center'
         }).setOrigin(0.5);
 
-        container.add([shadow, border, fill, text]);
+        const drawButton = (state: 'rest' | 'hover' | 'active') =>
+        {
+            face.clear();
+            const colors = state === 'hover'
+                ? [0x52667c, 0x354c63, 0x967447, 0x735b3d]
+                : state === 'active'
+                    ? [0x35475d, 0x283c53, 0x765a37, 0x5b452d]
+                    : [0x40566e, 0x2d435a, 0x866a43, 0x675238];
+            face.fillGradientStyle(colors[0], colors[1], colors[2], colors[3], 0.96);
+            face.fillRoundedRect(-191, -25, 382, 50, 12);
+            face.lineStyle(state === 'hover' ? 3 : 2, state === 'hover' ? 0xffdf9a : 0xc5ad75, 1);
+            face.strokeRoundedRect(-191, -25, 382, 50, 12);
+            face.fillStyle(0xe4c98a, state === 'active' ? 0.65 : 0.9);
+            face.fillRoundedRect(-187, -20, 4, 40, 2);
+        };
+        drawButton('rest');
+        container.add([shadow, face, text]);
         container.setSize(390, 58);
         container.setInteractive({ useHandCursor: true });
         container.on('pointerover', () =>
         {
-            fill.setFillStyle(0x526456);
-            border.setFillStyle(0xe4c98a);
-            text.setColor('#ffffff');
+            drawButton('hover');
+            this.tweens.killTweensOf(container);
+            this.tweens.add({ targets: container, scale: container.getData('baseScale') * 1.025, duration: 120, ease: 'Sine.easeOut' });
         });
         container.on('pointerout', () =>
         {
-            fill.setFillStyle(0x27382f);
-            border.setFillStyle(0xc5ad75);
-            text.setColor('#f1ead5');
+            drawButton('rest');
+            this.tweens.killTweensOf(container);
+            this.tweens.add({ targets: container, scale: container.getData('baseScale'), duration: 120, ease: 'Sine.easeOut' });
         });
-        container.on('pointerdown', action);
+        container.on('pointerdown', () =>
+        {
+            drawButton('active');
+            this.tweens.killTweensOf(container);
+            this.tweens.add({ targets: container, scale: container.getData('baseScale') * 0.97, duration: 65, ease: 'Sine.easeOut' });
+        });
+        container.on('pointerup', () =>
+        {
+            action();
+        });
         return container;
     }
 
@@ -157,7 +184,10 @@ export class MainMenu extends Scene
             align: 'center'
         }).setOrigin(0.5);
 
-        const controls = this.add.text(0, 12, 'Controls  WASD / ARROW KEYS', {
+        const deviceControls = this.registry.get('deviceMode') === 'mobile'
+            ? 'Controls  VIRTUAL JOYSTICK + TAP'
+            : 'Controls  WASD / ARROW KEYS';
+        const controls = this.add.text(0, 12, deviceControls, {
             fontFamily: 'Arial, sans-serif',
             fontSize: '18px',
             color: '#aebdab',

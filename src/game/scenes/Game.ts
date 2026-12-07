@@ -20,6 +20,7 @@ export class Game extends Phaser.Scene
     villagePosition = { x: 0, y: 0 };
     playerStart = { x: 480, y: 1900 };
     totalHints = 5;
+    deviceMode: 'pc' | 'mobile' = 'pc';
     camera: Phaser.Cameras.Scene2D.Camera;
     player!: Phaser.Physics.Arcade.Sprite;
     cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -29,6 +30,7 @@ export class Game extends Phaser.Scene
         S: Phaser.Input.Keyboard.Key;
         D: Phaser.Input.Keyboard.Key;
     };
+    interactKey!: Phaser.Input.Keyboard.Key;
     collectibles!: Phaser.Physics.Arcade.StaticGroup;
     obstacles!: Phaser.Physics.Arcade.StaticGroup;
     hintsFound = 0;
@@ -46,6 +48,20 @@ export class Game extends Phaser.Scene
     hudBackground!: Phaser.GameObjects.Rectangle;
     controlsHint!: Phaser.GameObjects.Text;
     completionPanel?: Phaser.GameObjects.Container;
+    interactionPrompt!: Phaser.GameObjects.Text;
+    nearbyCollectible?: Phaser.Physics.Arcade.Sprite;
+    joystickBase?: Phaser.GameObjects.Arc;
+    joystickThumb?: Phaser.GameObjects.Arc;
+    actionButton?: Phaser.GameObjects.Container;
+    homeButton?: Phaser.GameObjects.Container;
+    portraitOverlay?: Phaser.GameObjects.Container;
+    portraitBackdrop?: Phaser.GameObjects.Rectangle;
+    portraitFrame?: Phaser.GameObjects.Rectangle;
+    portraitPrompt?: Phaser.GameObjects.Text;
+    joystickRadius = 60;
+    joystickVector = { x: 0, y: 0 };
+    joystickPointerId: number | null = null;
+    portraitMode = false;
 
     constructor ()
     {
@@ -55,6 +71,7 @@ export class Game extends Phaser.Scene
     create ()
     {
         this.hintsFound = 0;
+        this.deviceMode = this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc';
         this.gameStarted = false;
         this.gameComplete = false;
         this.camera = this.cameras.main;
@@ -68,18 +85,19 @@ export class Game extends Phaser.Scene
         this.createPlayer();
         this.createHud();
         this.createStartOverlay();
+        this.createDeviceControls();
         this.layoutUi(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
         {
             this.scale.off('resize', this.handleResize, this);
+            this.input.off('pointerdown', this.handleTouchPointerDown, this);
+            this.input.off('pointermove', this.handleTouchPointerMove, this);
+            this.input.off('pointerup', this.handleTouchPointerUp, this);
+            this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
         });
 
         this.physics.add.collider(this.player, this.obstacles);
-        this.physics.add.overlap(this.player, this.collectibles, (_player, collectible) =>
-        {
-            this.collectCollectible(collectible as Phaser.Physics.Arcade.Sprite);
-        });
 
         this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
         this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
@@ -92,6 +110,15 @@ export class Game extends Phaser.Scene
             S: Phaser.Input.Keyboard.KeyCodes.S,
             D: Phaser.Input.Keyboard.KeyCodes.D
         }) as typeof this.moveKeys;
+        this.interactKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+
+        if (this.deviceMode === 'mobile')
+        {
+            this.input.on('pointerdown', this.handleTouchPointerDown, this);
+            this.input.on('pointermove', this.handleTouchPointerMove, this);
+            this.input.on('pointerup', this.handleTouchPointerUp, this);
+            this.input.on('pointerupoutside', this.handleTouchPointerUp, this);
+        }
 
         this.input.keyboard!.on('keydown', this.handleStartKey, this);
         this.input.keyboard!.on('keydown-ESC', () =>
@@ -682,14 +709,23 @@ export class Game extends Phaser.Scene
             wordWrap: { width: 680 }
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.controlsHint = this.add.text(512, 736, 'WASD / ARROWS  Move     ESC  Menu', {
+        this.controlsHint = this.add.text(24, 736, 'Move: WASD / Arrow Keys\nInteract: E', {
             fontFamily: 'Arial, sans-serif',
-            fontSize: '14px',
+            fontSize: '13px',
             color: '#edf1df',
-            backgroundColor: '#102119cc',
+            backgroundColor: '#102119aa',
             padding: { x: 12, y: 7 },
+            align: 'left'
+        }).setOrigin(0, 0.5).setAlpha(0.62).setScrollFactor(0).setDepth(5001);
+
+        this.interactionPrompt = this.add.text(0, 0, '', {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '15px',
+            color: '#fff2d6',
+            backgroundColor: '#102119dd',
+            padding: { x: 12, y: 8 },
             align: 'center'
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
+        }).setOrigin(0.5).setDepth(4000).setVisible(false);
     }
 
     createStartOverlay ()
@@ -713,7 +749,9 @@ export class Game extends Phaser.Scene
                 color: '#d5ddcb',
                 align: 'center'
             }).setOrigin(0.5),
-            this.add.text(0, -52, 'Move with WASD or the Arrow keys', {
+            this.add.text(0, -52, this.deviceMode === 'mobile'
+                ? 'Move with the virtual joystick'
+                : 'Move with WASD or the Arrow keys', {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '21px',
                 color: '#f4d78b',
@@ -733,7 +771,9 @@ export class Game extends Phaser.Scene
                 align: 'center',
                 wordWrap: { width: 580 }
             }).setOrigin(0.5),
-            this.add.text(0, 159, 'Press WASD or any Arrow key to start', {
+            this.add.text(0, 159, this.deviceMode === 'mobile'
+                ? 'Tap anywhere here to start'
+                : 'Press WASD or any Arrow key to start', {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '20px',
                 color: '#ffe28a',
@@ -742,6 +782,106 @@ export class Game extends Phaser.Scene
         ]);
         this.startOverlay.setScrollFactor(0);
         this.startOverlay.setDepth(6000);
+        if (this.deviceMode === 'mobile')
+        {
+            this.startOverlay.setSize(700, 420).setInteractive({ useHandCursor: true });
+            this.startOverlay.on('pointerup', this.dismissStartOverlay, this);
+        }
+    }
+
+    createDeviceControls ()
+    {
+        if (this.deviceMode !== 'mobile')
+        {
+            return;
+        }
+
+        this.controlsHint.setVisible(false);
+
+        this.joystickBase = this.add.circle(0, 0, 60, 0x152338, 0.38)
+            .setStrokeStyle(2, 0xe7d2a7, 0.5)
+            .setScrollFactor(0)
+            .setDepth(5500);
+        this.joystickThumb = this.add.circle(0, 0, 26, 0xc5ad75, 0.76)
+            .setStrokeStyle(2, 0xffe6b2, 0.88)
+            .setScrollFactor(0)
+            .setDepth(5501);
+
+        this.actionButton = this.add.container(0, 0);
+        const actionShadow = this.add.circle(3, 5, 58, 0x06101c, 0.5);
+        const actionFace = this.add.circle(0, 0, 55, 0x9b713b, 0.95)
+            .setStrokeStyle(4, 0xf0d49a, 1);
+        const tapIcon = this.add.graphics();
+        tapIcon.lineStyle(5, 0xfff2d6, 1);
+        tapIcon.beginPath();
+        tapIcon.moveTo(-12, 12);
+        tapIcon.lineTo(-12, -9);
+        tapIcon.lineTo(-8, -14);
+        tapIcon.lineTo(-4, -10);
+        tapIcon.lineTo(-4, 2);
+        tapIcon.lineTo(0, -4);
+        tapIcon.lineTo(5, -2);
+        tapIcon.lineTo(5, 3);
+        tapIcon.lineTo(9, 0);
+        tapIcon.lineTo(14, 3);
+        tapIcon.lineTo(14, 12);
+        tapIcon.lineTo(8, 19);
+        tapIcon.lineTo(-4, 19);
+        tapIcon.lineTo(-12, 12);
+        tapIcon.strokePath();
+        const tapLabel = this.add.text(0, 36, 'TAP', {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '13px',
+            color: '#fff2d6',
+            letterSpacing: 2
+        }).setOrigin(0.5);
+        this.actionButton.add([actionShadow, actionFace, tapIcon, tapLabel]);
+        this.actionButton.setSize(116, 116);
+        this.actionButton.setInteractive({ useHandCursor: true });
+        this.actionButton.setScrollFactor(0).setDepth(5502);
+        this.actionButton.on('pointerdown', this.tryInteract, this);
+
+        this.homeButton = this.add.container(0, 0);
+        const homeFace = this.add.circle(0, 0, 34, 0x142338, 0.82)
+            .setStrokeStyle(2, 0xe4c98a, 0.9);
+        const homeIcon = this.add.graphics();
+        homeIcon.lineStyle(3, 0xfff2d6, 1);
+        homeIcon.beginPath();
+        homeIcon.moveTo(-17, 0);
+        homeIcon.lineTo(0, -15);
+        homeIcon.lineTo(17, 0);
+        homeIcon.lineTo(12, 0);
+        homeIcon.lineTo(12, 15);
+        homeIcon.lineTo(3, 15);
+        homeIcon.lineTo(3, 6);
+        homeIcon.lineTo(-4, 6);
+        homeIcon.lineTo(-4, 15);
+        homeIcon.lineTo(-12, 15);
+        homeIcon.lineTo(-12, 0);
+        homeIcon.lineTo(-17, 0);
+        homeIcon.strokePath();
+        this.homeButton.add([homeFace, homeIcon]);
+        this.homeButton.setSize(72, 72);
+        this.homeButton.setInteractive({ useHandCursor: true });
+        this.homeButton.setScrollFactor(0).setDepth(11000);
+        this.homeButton.on('pointerdown', () => this.scene.start('MainMenu'));
+
+        this.portraitOverlay = this.add.container(0, 0);
+        this.portraitBackdrop = this.add.rectangle(
+            0, 0, this.scale.width, this.scale.height, 0x07101c, 0.92
+        );
+        this.portraitFrame = this.add.rectangle(0, 0, 640, 210, 0x273b50, 0.98)
+            .setStrokeStyle(3, 0xc5ad75, 1);
+        this.portraitPrompt = this.add.text(0, 0,
+            'Please rotate your device to landscape mode to play', {
+                fontFamily: 'Arial Black, sans-serif',
+                fontSize: '27px',
+                color: '#f4e9c7',
+                align: 'center',
+                wordWrap: { width: 560 }
+            }).setOrigin(0.5);
+        this.portraitOverlay.add([this.portraitBackdrop, this.portraitFrame, this.portraitPrompt]);
+        this.portraitOverlay.setScrollFactor(0).setDepth(10000).setVisible(false);
     }
 
     handleResize (gameSize: Phaser.Structs.Size)
@@ -757,7 +897,8 @@ export class Game extends Phaser.Scene
         this.modeText.setPosition(centerX, 20);
         this.hintCounter.setPosition(centerX, 48);
         this.hintStatus.setPosition(centerX, 88).setWordWrapWidth(hudWidth - 32);
-        this.controlsHint.setPosition(centerX, height - 32);
+        this.controlsHint.setVisible(this.deviceMode === 'pc')
+            .setPosition(24, height - 38);
 
         if (this.overlayBackdrop)
         {
@@ -773,11 +914,38 @@ export class Game extends Phaser.Scene
             this.completionPanel.setPosition(centerX, height / 2);
             this.completionPanel.setScale(Math.min(1, width / 540, height / 180));
         }
+
+        if (this.deviceMode === 'mobile')
+        {
+            this.portraitMode = height > width;
+            this.portraitOverlay?.setPosition(centerX, height / 2)
+                .setVisible(this.portraitMode);
+            this.portraitBackdrop?.setSize(width, height);
+
+            const frameWidth = Math.max(240, Math.min(640, width - 40));
+            const frameHeight = Math.min(210, height * 0.38);
+            this.portraitFrame?.setSize(frameWidth, frameHeight);
+            this.portraitPrompt?.setPosition(0, 0)
+                .setFontSize(Math.min(27, width * 0.06))
+                .setWordWrapWidth(frameWidth - 48);
+
+            this.joystickRadius = Math.min(60, Math.max(38, width * 0.12));
+            const joystickX = this.joystickRadius + 24;
+            const controlY = height - this.joystickRadius - 28;
+            this.joystickBase?.setPosition(joystickX, controlY).setScale(this.joystickRadius / 60);
+            this.joystickThumb?.setPosition(joystickX, controlY).setScale(this.joystickRadius / 60);
+
+            const actionX = width - this.joystickRadius - 28;
+            this.actionButton?.setPosition(actionX, controlY)
+                .setScale(Math.min(1, this.joystickRadius / 48));
+            this.homeButton?.setPosition(46, 46)
+                .setScale(Math.min(1, width / 420, height / 500));
+        }
     }
 
     handleStartKey (event: KeyboardEvent)
     {
-        if (this.gameStarted || ![
+        if (![
             'KeyW', 'KeyA', 'KeyS', 'KeyD',
             'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
         ].includes(event.code))
@@ -785,12 +953,117 @@ export class Game extends Phaser.Scene
             return;
         }
 
+        this.dismissStartOverlay();
+    }
+
+    dismissStartOverlay ()
+    {
+        if (this.gameStarted) return;
+
         this.gameStarted = true;
         this.startOverlay?.destroy();
         this.overlayBackdrop?.destroy();
         this.startOverlay = undefined;
         this.overlayBackdrop = undefined;
         this.input.keyboard!.off('keydown', this.handleStartKey, this);
+    }
+
+    handleTouchPointerDown (pointer: Phaser.Input.Pointer)
+    {
+        if (this.portraitMode || !this.gameStarted || !this.joystickBase) return;
+
+        const distance = Phaser.Math.Distance.Between(
+            pointer.x, pointer.y, this.joystickBase.x, this.joystickBase.y
+        );
+        if (distance > this.joystickRadius * 1.5) return;
+
+        this.joystickPointerId = pointer.id;
+        this.updateJoystick(pointer);
+    }
+
+    handleTouchPointerMove (pointer: Phaser.Input.Pointer)
+    {
+        if (pointer.id === this.joystickPointerId)
+        {
+            this.updateJoystick(pointer);
+        }
+    }
+
+    handleTouchPointerUp (pointer: Phaser.Input.Pointer)
+    {
+        if (pointer.id !== this.joystickPointerId) return;
+
+        this.joystickPointerId = null;
+        this.joystickVector = { x: 0, y: 0 };
+        this.joystickThumb?.setPosition(this.joystickBase!.x, this.joystickBase!.y);
+    }
+
+    updateJoystick (pointer: Phaser.Input.Pointer)
+    {
+        if (!this.joystickBase || !this.joystickThumb) return;
+
+        const dx = pointer.x - this.joystickBase.x;
+        const dy = pointer.y - this.joystickBase.y;
+        const maxDistance = this.joystickRadius * 0.9;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        const scale = distance > maxDistance ? maxDistance / distance : 1;
+        const limitedX = dx * scale;
+        const limitedY = dy * scale;
+
+        this.joystickThumb.setPosition(
+            this.joystickBase.x + limitedX,
+            this.joystickBase.y + limitedY
+        );
+        if (distance < maxDistance * 0.12)
+        {
+            this.joystickVector = { x: 0, y: 0 };
+            return;
+        }
+
+        this.joystickVector = {
+            x: limitedX / maxDistance,
+            y: limitedY / maxDistance
+        };
+    }
+
+    updateNearbyCollectible ()
+    {
+        let nearest: Phaser.Physics.Arcade.Sprite | undefined;
+        let nearestDistance = 70;
+
+        this.collectibles.getChildren().forEach(child =>
+        {
+            const collectible = child as Phaser.Physics.Arcade.Sprite;
+            if (!collectible.active || !collectible.visible) return;
+
+            const distance = Phaser.Math.Distance.Between(
+                this.player.x, this.player.y, collectible.x, collectible.y
+            );
+            if (distance < nearestDistance)
+            {
+                nearest = collectible;
+                nearestDistance = distance;
+            }
+        });
+
+        this.nearbyCollectible = nearest;
+        if (nearest)
+        {
+            this.interactionPrompt.setText(this.deviceMode === 'pc'
+                ? 'Press [E] to collect'
+                : 'Tap to collect');
+            this.interactionPrompt.setPosition(nearest.x, nearest.y - 44).setVisible(true);
+        }
+        else
+        {
+            this.interactionPrompt.setVisible(false);
+        }
+    }
+
+    tryInteract ()
+    {
+        if (!this.gameStarted || this.portraitMode || !this.nearbyCollectible) return;
+        this.collectCollectible(this.nearbyCollectible);
     }
 
     collectCollectible (collectible: Phaser.Physics.Arcade.Sprite)
@@ -869,31 +1142,49 @@ export class Game extends Phaser.Scene
     update ()
     {
         if (!this.player || this.gameComplete) return;
+        if (this.portraitMode)
+        {
+            this.player.setVelocity(0, 0);
+            return;
+        }
         if (!this.gameStarted)
         {
             this.player.setVelocity(0, 0);
             return;
         }
 
-        const left = this.cursors.left.isDown || this.moveKeys.A.isDown;
-        const right = this.cursors.right.isDown || this.moveKeys.D.isDown;
-        const up = this.cursors.up.isDown || this.moveKeys.W.isDown;
-        const down = this.cursors.down.isDown || this.moveKeys.S.isDown;
+        this.updateNearbyCollectible();
+        if (this.deviceMode === 'pc' && Phaser.Input.Keyboard.JustDown(this.interactKey))
+        {
+            this.tryInteract();
+        }
 
         const velocity = 220;
         let x = 0;
         let y = 0;
 
-        if (left) x -= velocity;
-        else if (right) x += velocity;
-
-        if (up) y -= velocity;
-        else if (down) y += velocity;
-
-        if (x !== 0 && y !== 0)
+        if (this.deviceMode === 'mobile')
         {
-            x *= 0.707;
-            y *= 0.707;
+            x = this.joystickVector.x * velocity;
+            y = this.joystickVector.y * velocity;
+        }
+        else
+        {
+            const left = this.cursors.left.isDown || this.moveKeys.A.isDown;
+            const right = this.cursors.right.isDown || this.moveKeys.D.isDown;
+            const up = this.cursors.up.isDown || this.moveKeys.W.isDown;
+            const down = this.cursors.down.isDown || this.moveKeys.S.isDown;
+
+            if (left) x -= velocity;
+            if (right) x += velocity;
+            if (up) y -= velocity;
+            if (down) y += velocity;
+
+            if (x !== 0 && y !== 0)
+            {
+                x *= 0.707;
+                y *= 0.707;
+            }
         }
 
         this.player.setVelocity(x, y);
