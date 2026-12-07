@@ -4,9 +4,11 @@ import { EventBus } from '../EventBus';
 
 export class MainMenu extends Scene
 {
-    background: GameObjects.Image;
+    background!: GameObjects.Graphics;
     title: GameObjects.Text;
+    menuButtons: GameObjects.Container[] = [];
     settingsPanel?: GameObjects.Container;
+    quitPanel?: GameObjects.Container;
 
     constructor ()
     {
@@ -15,32 +17,30 @@ export class MainMenu extends Scene
 
     create ()
     {
-        this.background = this.add.image(512, 384, 'background').setTint(0x3f4f48);
-        this.add.rectangle(512, 384, 1024, 768, 0x0a120e, 0.38);
+        this.background = this.add.graphics().setDepth(-10);
+        this.drawBackground(this.scale.width, this.scale.height);
 
-        this.title = this.add.text(512, 175, 'EMBER ISLANDS', {
+        this.title = this.add.text(512, 175, 'TREASURE HUNT', {
             fontFamily: 'Arial Black, Impact, sans-serif',
             fontSize: '58px',
             color: '#f4e9c7',
-            stroke: '#1a241e',
-            strokeThickness: 12,
+            stroke: '#c5ad75',
+            strokeThickness: 7,
             align: 'center'
         }).setOrigin(0.5).setDepth(100);
 
-        this.add.text(512, 231, 'TREASURE HUNT', {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '18px',
-            color: '#bdcdb8',
-            stroke: '#1a241e',
-            strokeThickness: 4,
-            letterSpacing: 7,
-            align: 'center'
-        }).setOrigin(0.5).setDepth(100);
-
-        this.createMenuButton(512, 338, 'Singleplayer', () => this.startGame('single'));
-        this.createMenuButton(512, 414, 'Multiplayer', () => this.startGame('multi'));
-        this.createMenuButton(512, 490, 'Settings', () => this.openSettings());
-        this.createMenuButton(512, 566, 'Quit', () => this.quitGame());
+        this.menuButtons = [
+            this.createMenuButton('Singleplayer', () => this.startGame('single')),
+            this.createMenuButton('Multiplayer', () => this.startGame('multi')),
+            this.createMenuButton('Settings', () => this.openSettings()),
+            this.createMenuButton('Quit', () => this.quitGame())
+        ];
+        this.layoutMenu(this.scale.width, this.scale.height);
+        this.scale.on('resize', this.handleResize, this);
+        this.events.once('shutdown', () =>
+        {
+            this.scale.off('resize', this.handleResize, this);
+        });
 
         this.input.keyboard?.on('keydown-ESC', () =>
         {
@@ -53,9 +53,50 @@ export class MainMenu extends Scene
         EventBus.emit('current-scene-ready', this);
     }
 
-    createMenuButton (x: number, y: number, label: string, action: () => void)
+    drawBackground (width: number, height: number)
     {
-        const container = this.add.container(x, y);
+        this.background.clear();
+        this.background.fillGradientStyle(0x07152f, 0x101b34, 0x59351d, 0x9a6228, 1);
+        this.background.fillRect(0, 0, width, height);
+    }
+
+    handleResize (gameSize: Phaser.Structs.Size)
+    {
+        this.layoutMenu(gameSize.width, gameSize.height);
+    }
+
+    layoutMenu (width: number, height: number)
+    {
+        const scale = Math.min(1, width / 500, height / 680);
+        const centerX = width / 2;
+        const titleY = height * 0.23;
+        const buttonStartY = height * 0.44;
+        const buttonSpacing = Math.min(76, height * 0.1);
+
+        this.drawBackground(width, height);
+        this.title.setPosition(centerX, titleY).setFontSize(Math.min(58, width * 0.09));
+        this.menuButtons.forEach((button, index) =>
+        {
+            button.setPosition(centerX, buttonStartY + index * buttonSpacing);
+            button.setScale(scale);
+        });
+
+        if (this.settingsPanel)
+        {
+            this.settingsPanel.setPosition(centerX, height / 2);
+            (this.settingsPanel.getAt(0) as GameObjects.Rectangle).setSize(width, height);
+        }
+
+        if (this.quitPanel)
+        {
+            this.quitPanel.setPosition(centerX, height / 2);
+            (this.quitPanel.getAt(0) as GameObjects.Rectangle).setSize(width, height);
+        }
+    }
+
+    createMenuButton (label: string, action: () => void)
+    {
+        const container = this.add.container(0, 0);
         const shadow = this.add.rectangle(3, 5, 390, 58, 0x08100c, 0.72);
         const border = this.add.rectangle(0, 0, 390, 58, 0xc5ad75);
         const fill = this.add.rectangle(0, 0, 382, 50, 0x27382f);
@@ -82,6 +123,7 @@ export class MainMenu extends Scene
             text.setColor('#f1ead5');
         });
         container.on('pointerdown', action);
+        return container;
     }
 
     startGame (mode: 'single' | 'multi')
@@ -97,8 +139,8 @@ export class MainMenu extends Scene
             return;
         }
 
-        const panel = this.add.container(512, 384);
-        const backdrop = this.add.rectangle(0, 0, 1024, 768, 0x07100c, 0.72);
+        const panel = this.add.container(this.scale.width / 2, this.scale.height / 2);
+        const backdrop = this.add.rectangle(0, 0, this.scale.width, this.scale.height, 0x07100c, 0.72);
         const frame = this.add.rectangle(0, 0, 520, 330, 0xb49b68);
         const fill = this.add.rectangle(0, 0, 512, 322, 0x1d3027);
         const heading = this.add.text(0, -112, 'Settings', {
@@ -155,15 +197,19 @@ export class MainMenu extends Scene
     {
         window.close();
 
-        if (!window.closed)
+        if (!window.closed && !this.quitPanel)
         {
-            this.add.rectangle(512, 384, 1024, 768, 0x0a120e, 0.92).setDepth(700);
-            this.add.text(512, 384, 'Close this tab to quit', {
+            this.quitPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
+            this.quitPanel.add(this.add.rectangle(
+                0, 0, this.scale.width, this.scale.height, 0x0a120e, 0.92
+            ));
+            this.quitPanel.add(this.add.text(0, 0, 'Close this tab to quit', {
                 fontFamily: 'Arial, sans-serif',
                 fontSize: '30px',
                 color: '#f1ead5',
                 align: 'center'
-            }).setOrigin(0.5).setDepth(701);
+            }).setOrigin(0.5));
+            this.quitPanel.setDepth(700);
         }
     }
 }

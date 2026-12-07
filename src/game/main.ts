@@ -2,17 +2,21 @@ import { Boot } from './scenes/Boot';
 import { GameOver } from './scenes/GameOver';
 import { Game as MainGame } from './scenes/Game';
 import { MainMenu } from './scenes/MainMenu';
-import { AUTO, Game } from 'phaser';
+import { AUTO, Game, Scale } from 'phaser';
 import { Preloader } from './scenes/Preloader';
 
 //  Find out more information about the Game Config at:
 //  https://docs.phaser.io/api-documentation/typedef/types-core#gameconfig
 const config: Phaser.Types.Core.GameConfig = {
     type: AUTO,
-    width: 1024,
-    height: 768,
     parent: 'game-container',
-    backgroundColor: '#028af8',
+    backgroundColor: '#101b34',
+    scale: {
+        mode: Scale.NONE,
+        width: 1024,
+        height: 768,
+        autoCenter: Scale.CENTER_BOTH
+    },
     physics: {
         default: 'arcade',
         arcade: {
@@ -30,7 +34,30 @@ const config: Phaser.Types.Core.GameConfig = {
 
 const StartGame = (parent: string) => {
 
-    return new Game({ ...config, parent });
+    const game = new Game({ ...config, parent });
+    const resizeGame = () =>
+    {
+        const width = Math.max(1, window.innerWidth);
+        const height = Math.max(1, window.innerHeight);
+
+        game.scale.resize(width, height);
+        game.scene.getScenes<Phaser.Scene[]>(true).forEach(scene =>
+        {
+            scene.cameras.resize(width, height);
+        });
+    };
+
+    window.addEventListener('resize', resizeGame);
+    document.addEventListener('fullscreenchange', resizeGame);
+    resizeGame();
+
+    game.events.once('destroy', () =>
+    {
+        window.removeEventListener('resize', resizeGame);
+        document.removeEventListener('fullscreenchange', resizeGame);
+    });
+
+    return game;
 
 }
 

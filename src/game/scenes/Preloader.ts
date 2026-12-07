@@ -2,6 +2,11 @@ import { Scene } from 'phaser';
 
 export class Preloader extends Scene
 {
+    background!: Phaser.GameObjects.Image;
+    progressOutline!: Phaser.GameObjects.Rectangle;
+    progressBar!: Phaser.GameObjects.Rectangle;
+    progress = 0;
+
     constructor ()
     {
         super('Preloader');
@@ -9,22 +14,39 @@ export class Preloader extends Scene
 
     init ()
     {
-        //  We loaded this image in our Boot Scene, so we can display it here
-        this.add.image(512, 384, 'background');
+        this.progress = 0;
+        this.background = this.add.image(0, 0, 'background');
+        this.progressOutline = this.add.rectangle(0, 0, 468, 32).setStrokeStyle(1, 0xffffff);
+        this.progressBar = this.add.rectangle(0, 0, 4, 28, 0xffffff).setOrigin(0, 0.5);
+        this.layout(this.scale.width, this.scale.height);
 
-        //  A simple progress bar. This is the outline of the bar.
-        this.add.rectangle(512, 384, 468, 32).setStrokeStyle(1, 0xffffff);
-
-        //  This is the progress bar itself. It will increase in size from the left based on the % of progress.
-        const bar = this.add.rectangle(512-230, 384, 4, 28, 0xffffff);
-
-        //  Use the 'progress' event emitted by the LoaderPlugin to update the loading bar
-        this.load.on('progress', (progress: number) => {
-
-            //  Update the progress bar (our bar is 464px wide, so 100% = 464px)
-            bar.width = 4 + (460 * progress);
-
+        this.load.on('progress', (progress: number) =>
+        {
+            this.progress = progress;
+            this.layout(this.scale.width, this.scale.height);
         });
+        this.scale.on('resize', this.handleResize, this);
+        this.events.once('shutdown', () =>
+        {
+            this.scale.off('resize', this.handleResize, this);
+        });
+    }
+
+    handleResize (gameSize: Phaser.Structs.Size)
+    {
+        this.layout(gameSize.width, gameSize.height);
+    }
+
+    layout (width: number, height: number)
+    {
+        const centerX = width / 2;
+        const centerY = height / 2;
+        const barWidth = Math.max(100, Math.min(468, width - 40));
+
+        this.background.setPosition(centerX, centerY).setDisplaySize(width, height);
+        this.progressOutline.setPosition(centerX, centerY).setSize(barWidth, 32);
+        this.progressBar.setPosition(centerX - barWidth / 2 + 4, centerY)
+            .setSize((barWidth - 8) * this.progress, 28);
     }
 
     preload ()

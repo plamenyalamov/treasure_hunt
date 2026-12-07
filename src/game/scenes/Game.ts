@@ -41,7 +41,11 @@ export class Game extends Phaser.Scene
     hintCounter!: Phaser.GameObjects.Text;
     hintStatus!: Phaser.GameObjects.Text;
     modeText!: Phaser.GameObjects.Text;
-    startOverlay!: Phaser.GameObjects.Container;
+    startOverlay?: Phaser.GameObjects.Container;
+    overlayBackdrop?: Phaser.GameObjects.Rectangle;
+    hudBackground!: Phaser.GameObjects.Rectangle;
+    controlsHint!: Phaser.GameObjects.Text;
+    completionPanel?: Phaser.GameObjects.Container;
 
     constructor ()
     {
@@ -64,6 +68,12 @@ export class Game extends Phaser.Scene
         this.createPlayer();
         this.createHud();
         this.createStartOverlay();
+        this.layoutUi(this.scale.width, this.scale.height);
+        this.scale.on('resize', this.handleResize, this);
+        this.events.once('shutdown', () =>
+        {
+            this.scale.off('resize', this.handleResize, this);
+        });
 
         this.physics.add.collider(this.player, this.obstacles);
         this.physics.add.overlap(this.player, this.collectibles, (_player, collectible) =>
@@ -644,7 +654,7 @@ export class Game extends Phaser.Scene
     createHud ()
     {
         const mode = this.registry.get('gameMode') === 'multi' ? 'MULTIPLAYER' : 'SINGLEPLAYER';
-        this.add.rectangle(512, 70, 720, 132, 0x102119, 0.9)
+        this.hudBackground = this.add.rectangle(512, 70, 720, 132, 0x102119, 0.9)
             .setOrigin(0.5)
             .setScrollFactor(0)
             .setDepth(5000);
@@ -672,7 +682,7 @@ export class Game extends Phaser.Scene
             wordWrap: { width: 680 }
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.add.text(512, 736, 'WASD / ARROWS  Move     ESC  Menu', {
+        this.controlsHint = this.add.text(512, 736, 'WASD / ARROWS  Move     ESC  Menu', {
             fontFamily: 'Arial, sans-serif',
             fontSize: '14px',
             color: '#edf1df',
@@ -684,9 +694,11 @@ export class Game extends Phaser.Scene
 
     createStartOverlay ()
     {
+        this.overlayBackdrop = this.add.rectangle(
+            this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, 0x07100c, 0.72
+        ).setScrollFactor(0).setDepth(5999);
         this.startOverlay = this.add.container(512, 384);
         this.startOverlay.add([
-            this.add.rectangle(0, 0, 1024, 768, 0x07100c, 0.72),
             this.add.rectangle(0, 0, 700, 420, 0xc5ad75),
             this.add.rectangle(0, 0, 690, 410, 0x1d3027),
             this.add.text(0, -157, 'WELCOME TO THE HUNT', {
@@ -732,6 +744,37 @@ export class Game extends Phaser.Scene
         this.startOverlay.setDepth(6000);
     }
 
+    handleResize (gameSize: Phaser.Structs.Size)
+    {
+        this.layoutUi(gameSize.width, gameSize.height);
+    }
+
+    layoutUi (width: number, height: number)
+    {
+        const centerX = width / 2;
+        const hudWidth = Math.max(220, Math.min(720, width - 24));
+        this.hudBackground.setPosition(centerX, 70).setSize(hudWidth, 132);
+        this.modeText.setPosition(centerX, 20);
+        this.hintCounter.setPosition(centerX, 48);
+        this.hintStatus.setPosition(centerX, 88).setWordWrapWidth(hudWidth - 32);
+        this.controlsHint.setPosition(centerX, height - 32);
+
+        if (this.overlayBackdrop)
+        {
+            this.overlayBackdrop.setPosition(centerX, height / 2).setSize(width, height);
+        }
+        if (this.startOverlay)
+        {
+            this.startOverlay.setPosition(centerX, height / 2);
+            this.startOverlay.setScale(Math.min(1, width / 740, height / 460));
+        }
+        if (this.completionPanel)
+        {
+            this.completionPanel.setPosition(centerX, height / 2);
+            this.completionPanel.setScale(Math.min(1, width / 540, height / 180));
+        }
+    }
+
     handleStartKey (event: KeyboardEvent)
     {
         if (this.gameStarted || ![
@@ -743,7 +786,10 @@ export class Game extends Phaser.Scene
         }
 
         this.gameStarted = true;
-        this.startOverlay.destroy();
+        this.startOverlay?.destroy();
+        this.overlayBackdrop?.destroy();
+        this.startOverlay = undefined;
+        this.overlayBackdrop = undefined;
         this.input.keyboard!.off('keydown', this.handleStartKey, this);
     }
 
@@ -781,21 +827,22 @@ export class Game extends Phaser.Scene
         this.hintStatus.setText('Treasure found!');
         this.showMessage('You found the treasure!', '#ffe28a');
 
-        this.add.rectangle(512, 384, 510, 150, 0x101b16, 0.94)
-            .setScrollFactor(0)
-            .setDepth(3000);
-        this.add.text(512, 365, 'Island complete!', {
+        this.completionPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
+        this.completionPanel.add(this.add.rectangle(0, 0, 510, 150, 0x101b16, 0.94));
+        this.completionPanel.add(this.add.text(0, -19, 'Island complete!', {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '38px',
             color: '#ffe28a',
             align: 'center'
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
-        this.add.text(512, 420, 'You found the treasure!', {
+        }).setOrigin(0.5));
+        this.completionPanel.add(this.add.text(0, 36, 'You found the treasure!', {
             fontFamily: 'Arial, sans-serif',
             fontSize: '18px',
             color: '#d5ddcb',
             align: 'center'
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        }).setOrigin(0.5));
+        this.completionPanel.setScrollFactor(0).setDepth(6000);
+        this.layoutUi(this.scale.width, this.scale.height);
     }
 
     showMessage (text: string, color: string)
