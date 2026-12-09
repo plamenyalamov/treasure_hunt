@@ -6,6 +6,46 @@ type ClueSite = {
     riddle: string;
 };
 
+type MultiplayerMatch = {
+    roomId: string;
+    seed: number;
+    slot: number;
+};
+
+type MultiplayerMessage = {
+    type: string;
+    slot?: number;
+    username?: string;
+    hintsFound?: number;
+    x?: number;
+    y?: number;
+    text?: string;
+    timestamp?: string;
+    summary?: string;
+};
+
+const FINAL_TREASURE_RIDDLE = "Along the broad river's far southern bend, seek the clearing where the grass turns gold; the shared treasure waits there.";
+
+function withSeededRandom<T> (seed: number, callback: () => T): T
+{
+    const originalRandom = Math.random;
+    let state = seed >>> 0;
+    Math.random = () =>
+    {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 0x100000000;
+    };
+
+    try
+    {
+        return callback();
+    }
+    finally
+    {
+        Math.random = originalRandom;
+    }
+}
+
 export class Game extends Phaser.Scene
 {
     mapWidth = 3072;
@@ -62,6 +102,18 @@ export class Game extends Phaser.Scene
     joystickVector = { x: 0, y: 0 };
     joystickPointerId: number | null = null;
     portraitMode = false;
+    isMultiplayer = false;
+    multiplayerMatch?: MultiplayerMatch;
+    multiplayerSocket?: WebSocket;
+    multiplayerUsername = '';
+    remotePlayers = new Map<number, { sprite: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text }>();
+    networkChat: string[] = [];
+    networkChatText?: Phaser.GameObjects.Text;
+    networkChatPanel?: Phaser.GameObjects.Rectangle;
+    networkChatInput?: Phaser.GameObjects.DOMElement;
+    networkMessageHandler?: (event: MessageEvent<string>) => void;
+    lastPositionSentAt = 0;
+    victoryPanel?: Phaser.GameObjects.Container;
 
     constructor ()
     {
@@ -70,7 +122,34 @@ export class Game extends Phaser.Scene
 
     create ()
     {
+        this.isMultiplayer = this.registry.get('gameMode') === 'multi';
+        this.multiplayerMatch = this.isMultiplayer
+            ? this.registry.get('multiplayerMatch') as MultiplayerMatch
+            : undefined;
+        this.multiplayerSocket = this.isMultiplayer
+            ? this.registry.get('multiplayerSocket') as WebSocket
+            : undefined;
+        this.multiplayerUsername = this.isMultiplayer
+            ? this.registry.get('multiplayerUsername') as string
+            : '';
+        if (this.isMultiplayer)
+        {
+            this.mapWidth = 4608;
+            this.mapHeight = 3456;
+            this.riverWidth = 250;
+            this.playerStart = { x: this.mapWidth / 2, y: this.mapHeight * 0.86 };
+        }
+        else
+        {
+            this.mapWidth = 3072;
+            this.mapHeight = 2304;
+            this.riverWidth = 190;
+            this.playerStart = { x: 480, y: 1900 };
+        }
         this.hintsFound = 0;
+        this.remotePlayers.clear();
+        this.networkChat = [];
+        this.victoryPanel = undefined;
         this.deviceMode = this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc';
         this.gameStarted = false;
         this.gameComplete = false;
@@ -79,12 +158,32 @@ export class Game extends Phaser.Scene
 
         this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight);
         this.createTextures();
-        this.createMap();
-        this.createObstacles();
+        if (this.isMultiplayer && this.multiplayerMatch)
+        {
+            withSeededRandom(this.multiplayerMatch.seed, () =>
+            {
+                this.createMap();
+                this.createObstacles();
+            });
+        }
+        else
+        {
+            this.createMap();
+            this.createObstacles();
+        }
         this.createHints();
         this.createPlayer();
         this.createHud();
-        this.createStartOverlay();
+        if (this.isMultiplayer)
+        {
+            this.gameStarted = true;
+            this.createMultiplayerChat();
+            this.attachMultiplayerSocket();
+        }
+        else
+        {
+            this.createStartOverlay();
+        }
         this.createDeviceControls();
         this.layoutUi(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
@@ -95,6 +194,10 @@ export class Game extends Phaser.Scene
             this.input.off('pointermove', this.handleTouchPointerMove, this);
             this.input.off('pointerup', this.handleTouchPointerUp, this);
             this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
+            this.multiplayerSocket?.removeEventListener('message', this.networkMessageHandler!);
+            this.multiplayerSocket?.close();
+            this.networkChatInput?.destroy();
+            this.registry.set('multiplayerSocket', null);
         });
 
         this.physics.add.collider(this.player, this.obstacles);
@@ -268,14 +371,16 @@ export class Game extends Phaser.Scene
         this.featurePositions = [];
 
         const map = this.make.graphics({ x: 0, y: 0 });
-        map.fillStyle(0x5f805e);
+        map.fillStyle(this.isMultiplayer ? 0x948659 : 0x5f805e);
         map.fillRect(0, 0, this.mapWidth, this.mapHeight);
 
         for (let y = 0; y < this.mapHeight; y += 64)
         {
             for (let x = 0; x < this.mapWidth; x += 64)
             {
-                const shade = Math.random() < 0.5 ? 0x668a61 : 0x5b8058;
+                const shade = this.isMultiplayer
+                    ? (Math.random() < 0.5 ? 0xa59561 : 0x91804f)
+                    : (Math.random() < 0.5 ? 0x668a61 : 0x5b8058);
                 map.fillStyle(shade);
                 map.fillRect(x, y, 64, 64);
 
@@ -294,9 +399,9 @@ export class Game extends Phaser.Scene
         {
             riverPoints.push({ x, y: this.riverCenterY(x) });
         }
-        this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, 0x9b8659);
-        this.drawRiverStroke(map, riverPoints, this.riverWidth, 0x397d83);
-        this.drawRiverStroke(map, riverPoints, 14, 0x78aaa3, 0.65);
+        this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, this.isMultiplayer ? 0xc7a45e : 0x9b8659);
+        this.drawRiverStroke(map, riverPoints, this.riverWidth, this.isMultiplayer ? 0x267d83 : 0x397d83);
+        this.drawRiverStroke(map, riverPoints, 14, this.isMultiplayer ? 0x91c1a8 : 0x78aaa3, 0.65);
 
         this.bridges = [this.mapWidth * 0.31, this.mapWidth * 0.69].map((x) => ({
             x,
@@ -459,6 +564,19 @@ export class Game extends Phaser.Scene
             { ...this.planePosition, radius: 120 },
             { ...this.portPosition, radius: 120 }
         );
+        if (this.isMultiplayer)
+        {
+            for (let slot = 0; slot < 5; slot++)
+            {
+                this.featurePositions.push({
+                    x: this.mapWidth * (0.36 + slot * 0.07),
+                    y: this.mapHeight * 0.86,
+                    radius: 110
+                });
+            }
+            this.finalTreasurePosition = { x: this.mapWidth * 0.82, y: this.mapHeight * 0.84 };
+            this.featurePositions.push({ ...this.finalTreasurePosition, radius: 140 });
+        }
         this.bridges.forEach(bridge =>
         {
             this.featurePositions.push({ ...bridge, radius: 100 });
@@ -627,14 +745,30 @@ export class Game extends Phaser.Scene
     {
         this.collectibles = this.physics.add.staticGroup();
         this.clueRoute = this.clueSites.slice();
+        let state = this.isMultiplayer && this.multiplayerMatch
+            ? this.multiplayerMatch.seed >>> 0
+            : Math.floor(Math.random() * 0x7fffffff);
+        const nextRandom = () =>
+        {
+            state = (state * 1664525 + 1013904223) >>> 0;
+            return state / 0x100000000;
+        };
         for (let index = this.clueRoute.length - 1; index > 0; index--)
         {
-            const swapIndex = Math.floor(Math.random() * (index + 1));
+            const swapIndex = Math.floor(nextRandom() * (index + 1));
             [this.clueRoute[index], this.clueRoute[swapIndex]] = [this.clueRoute[swapIndex], this.clueRoute[index]];
+        }
+        if (this.isMultiplayer && this.multiplayerMatch)
+        {
+            const offset = this.multiplayerMatch.slot % this.clueRoute.length;
+            this.clueRoute = this.clueRoute.slice(offset).concat(this.clueRoute.slice(0, offset));
         }
 
         this.hintPositions = this.clueRoute.slice(0, this.totalHints).map(site => site.position);
-        this.finalTreasurePosition = this.clueRoute[this.totalHints].position;
+        if (!this.isMultiplayer)
+        {
+            this.finalTreasurePosition = this.clueRoute[this.totalHints].position;
+        }
         this.revealHint(0);
     }
 
@@ -672,7 +806,11 @@ export class Game extends Phaser.Scene
 
     createPlayer ()
     {
-        this.player = this.physics.add.sprite(this.playerStart.x, this.playerStart.y, 'player');
+        const slot = this.multiplayerMatch?.slot ?? 0;
+        const start = this.isMultiplayer
+            ? { x: this.mapWidth * (0.36 + slot * 0.07), y: this.mapHeight * 0.86 }
+            : this.playerStart;
+        this.player = this.physics.add.sprite(start.x, start.y, 'player');
         this.player.setCollideWorldBounds(true);
         this.player.setDepth(1000);
         this.player.setCircle(13, 3, 3);
@@ -680,7 +818,7 @@ export class Game extends Phaser.Scene
 
     createHud ()
     {
-        const mode = this.registry.get('gameMode') === 'multi' ? 'MULTIPLAYER' : 'SINGLEPLAYER';
+        const mode = this.isMultiplayer ? `MULTIPLAYER  -  ${this.multiplayerUsername}` : 'SINGLEPLAYER';
         this.hudBackground = this.add.rectangle(512, 70, 720, 132, 0x102119, 0.9)
             .setOrigin(0.5)
             .setScrollFactor(0)
@@ -914,6 +1052,8 @@ export class Game extends Phaser.Scene
             this.completionPanel.setPosition(centerX, height / 2);
             this.completionPanel.setScale(Math.min(1, width / 540, height / 180));
         }
+        this.layoutMultiplayerChat(width, height);
+        this.victoryPanel?.setPosition(centerX, height / 2);
 
         if (this.deviceMode === 'mobile')
         {
@@ -1086,12 +1226,17 @@ export class Game extends Phaser.Scene
             }
             else
             {
-                const treasureRiddle = this.clueRoute[this.hintsFound].riddle;
                 this.revealFinalTreasure();
-                this.hintStatus.setText(treasureRiddle);
+                this.hintStatus.setText(this.isMultiplayer ? FINAL_TREASURE_RIDDLE : this.clueRoute[this.hintsFound].riddle);
                 this.showMessage('The final riddle points to the treasure!', '#ffe28a');
             }
 
+            return;
+        }
+
+        if (this.isMultiplayer)
+        {
+            this.multiplayerSocket?.send(JSON.stringify({ type: 'claim-treasure' }));
             return;
         }
 
@@ -1152,6 +1297,12 @@ export class Game extends Phaser.Scene
             this.player.setVelocity(0, 0);
             return;
         }
+        const chatFocused = this.networkChatInput?.node.contains(document.activeElement) || false;
+        if (chatFocused)
+        {
+            this.player.setVelocity(0, 0);
+            return;
+        }
 
         this.updateNearbyCollectible();
         if (this.deviceMode === 'pc' && Phaser.Input.Keyboard.JustDown(this.interactKey))
@@ -1188,6 +1339,172 @@ export class Game extends Phaser.Scene
         }
 
         this.player.setVelocity(x, y);
+        if (this.isMultiplayer && this.multiplayerSocket?.readyState === WebSocket.OPEN &&
+            this.time.now - this.lastPositionSentAt >= 50)
+        {
+            this.lastPositionSentAt = this.time.now;
+            this.multiplayerSocket.send(JSON.stringify({
+                type: 'position',
+                x: this.player.x,
+                y: this.player.y,
+                hintsFound: this.hintsFound
+            }));
+        }
+    }
+
+    createMultiplayerChat ()
+    {
+        const width = this.scale.width;
+        const height = this.scale.height;
+        this.networkChatPanel = this.add.rectangle(width - 180, height - 108, 330, 170, 0x102119, 0.88)
+            .setScrollFactor(0).setDepth(5200);
+        this.networkChatText = this.add.text(width - 330, height - 178, '', {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '13px',
+            color: '#edf1df',
+            wordWrap: { width: 290 },
+            lineSpacing: 4
+        }).setScrollFactor(0).setDepth(5201);
+        this.networkChatInput = this.add.dom(width - 180, height - 43).createFromHTML(
+            '<form style="display:flex;gap:5px;font:13px Arial,sans-serif">' +
+            '<input name="message" maxlength="300" autocomplete="off" placeholder="Type a message..." ' +
+            'style="width:218px;padding:8px;border:1px solid #c5ad75;border-radius:4px;background:#17283b;color:#fff">' +
+            '<button style="padding:8px;border:0;border-radius:4px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">Send</button>' +
+            '</form>'
+        ).setOrigin(0.5).setScrollFactor(0).setDepth(5202);
+        this.networkChatInput.addListener('submit');
+        this.networkChatInput.on('submit', (event: Event) =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            const form = event.target as HTMLFormElement;
+            const input = form.elements.namedItem('message') as HTMLInputElement | null;
+            const text = input?.value.trim();
+            if (text && this.multiplayerSocket?.readyState === WebSocket.OPEN)
+            {
+                this.multiplayerSocket.send(JSON.stringify({ type: 'chat', text }));
+            }
+            if (input) input.value = '';
+            input?.focus();
+        });
+    }
+
+    attachMultiplayerSocket ()
+    {
+        if (!this.multiplayerSocket) return;
+        this.networkMessageHandler = event =>
+        {
+            let message: MultiplayerMessage;
+            try
+            {
+                message = JSON.parse(event.data) as MultiplayerMessage;
+            }
+            catch
+            {
+                return;
+            }
+
+            if (message.type === 'position' && message.slot !== undefined &&
+                message.username && message.x !== undefined && message.y !== undefined)
+            {
+                let remote = this.remotePlayers.get(message.slot);
+                if (!remote)
+                {
+                    const sprite = this.add.circle(message.x, message.y, 13, 0xd9895b)
+                        .setStrokeStyle(3, 0xf4e9c7).setDepth(1000);
+                    const label = this.add.text(message.x, message.y - 27,
+                        `${message.username} (${message.hintsFound || 0}/${this.totalHints})`, {
+                        fontFamily: 'Arial, sans-serif',
+                        fontSize: '13px',
+                        color: '#fff2d6',
+                        backgroundColor: '#102119cc',
+                        padding: { x: 4, y: 2 }
+                    }).setOrigin(0.5).setDepth(1001);
+                    remote = { sprite, label };
+                    this.remotePlayers.set(message.slot, remote);
+                }
+                remote.sprite.setPosition(message.x, message.y);
+                remote.label.setPosition(message.x, message.y - 27);
+                remote.label.setText(`${message.username} (${message.hintsFound || 0}/${this.totalHints})`);
+            }
+            else if (message.type === 'chat')
+            {
+                const timestamp = message.timestamp
+                    ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : '';
+                this.networkChat.push(`[${timestamp}] ${message.username || 'Player'}: ${message.text || ''}`);
+                this.networkChat = this.networkChat.slice(-6);
+                this.networkChatText?.setText(this.networkChat.join('\n'));
+            }
+            else if (message.type === 'victory' && message.username)
+            {
+                this.showMultiplayerVictory(message.username, message.summary || '');
+            }
+            else if (message.type === 'player-left' && message.username)
+            {
+                this.showMessage(`${message.username} left the match.`, '#f4d78b');
+            }
+            else if (message.type === 'error' && message.text)
+            {
+                this.showMessage(message.text, '#ff9b83');
+            }
+        };
+        this.multiplayerSocket.addEventListener('message', this.networkMessageHandler);
+    }
+
+    showMultiplayerVictory (username: string, summary: string)
+    {
+        if (this.gameComplete) return;
+        this.gameComplete = true;
+        this.player.setVelocity(0, 0);
+        this.victoryPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
+        const panelWidth = Math.min(700, this.scale.width - 32);
+        this.victoryPanel.add(this.add.rectangle(0, 0, panelWidth, 270, 0x101b16, 0.97)
+            .setStrokeStyle(3, 0xc5ad75));
+        this.victoryPanel.add(this.add.text(0, -82, `Player: ${username} : HAD WON!`, {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: `${Math.min(34, this.scale.width * 0.055)}px`,
+            color: '#ffe28a',
+            align: 'center',
+            wordWrap: { width: panelWidth - 36 }
+        }).setOrigin(0.5));
+        this.victoryPanel.add(this.add.text(0, -32, 'Congratulations! The treasure is theirs!', {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '20px',
+            color: '#f4e9c7',
+            align: 'center'
+        }).setOrigin(0.5));
+        this.victoryPanel.add(this.add.text(0, 8, summary, {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '16px',
+            color: '#d5ddcb',
+            align: 'center',
+            wordWrap: { width: panelWidth - 48 }
+        }).setOrigin(0.5));
+
+        const addButton = (label: string, x: number, action: () => void) =>
+        {
+            const button = this.add.text(x, 82, label, {
+                fontFamily: 'Arial Black, sans-serif',
+                fontSize: '16px',
+                color: '#17283b',
+                backgroundColor: '#c5ad75',
+                padding: { x: 15, y: 10 }
+            }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+            button.on('pointerdown', action);
+            this.victoryPanel!.add(button);
+        };
+        addButton('Return to menu', -105, () => this.scene.start('MainMenu'));
+        addButton('Play again', 105, () => this.scene.start('Multiplayer'));
+        this.victoryPanel.setScrollFactor(0).setDepth(7000);
+        this.layoutUi(this.scale.width, this.scale.height);
+    }
+
+    layoutMultiplayerChat (width: number, height: number)
+    {
+        this.networkChatPanel?.setPosition(width - 180, height - 108);
+        this.networkChatText?.setPosition(width - 330, height - 178);
+        this.networkChatInput?.setPosition(width - 180, height - 43);
     }
 
     changeScene ()

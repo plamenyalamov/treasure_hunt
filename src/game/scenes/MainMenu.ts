@@ -155,6 +155,12 @@ export class MainMenu extends Scene
 
     startGame (mode: 'single' | 'multi')
     {
+        if (mode === 'multi')
+        {
+            this.scene.start('Multiplayer');
+            return;
+        }
+
         this.registry.set('gameMode', mode);
         this.scene.start('Game');
     }

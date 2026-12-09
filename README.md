@@ -29,6 +29,10 @@ This template has been updated for:
 | `npm run dev-nolog` | Launch a development web server without sending anonymous data (see "About log.js" below) |
 | `npm run build-nolog` | Create a production build in the `dist` folder without sending anonymous data (see "About log.js" below) |
 
+## Multiplayer
+
+Multiplayer matches use a WebSocket server and start when five players have joined a queue. In one terminal run `npm run multiplayer-server`; in another run `npm run dev-nolog`. Open the game in five browser tabs or on five devices, select **Multiplayer**, enter a username, and join the queue. The server listens on port `8081` by default; set `MULTIPLAYER_PORT` to change it. For a separately hosted server, set the Vite environment variable `VITE_MULTIPLAYER_URL` to its `ws://` or `wss://` URL before building.
+
 ## Writing Code
 
 After cloning the repo, run `npm install` from your project directory. Then, you can start the local development server by running `npm run dev`.

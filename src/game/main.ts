@@ -5,6 +5,7 @@ import { DeviceSelection } from './scenes/DeviceSelection';
 import { MainMenu } from './scenes/MainMenu';
 import { AUTO, Game, Scale } from 'phaser';
 import { Preloader } from './scenes/Preloader';
+import { Multiplayer } from './scenes/Multiplayer';
 
 //  Find out more information about the Game Config at:
 //  https://docs.phaser.io/api-documentation/typedef/types-core#gameconfig
@@ -18,6 +19,9 @@ const config: Phaser.Types.Core.GameConfig = {
         height: 768,
         autoCenter: Scale.CENTER_BOTH
     },
+    dom: {
+        createContainer: true
+    },
     physics: {
         default: 'arcade',
         arcade: {
@@ -29,6 +33,7 @@ const config: Phaser.Types.Core.GameConfig = {
         Preloader,
         DeviceSelection,
         MainMenu,
+        Multiplayer,
         MainGame,
         GameOver
     ]
