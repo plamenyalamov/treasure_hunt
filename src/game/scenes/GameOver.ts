@@ -1,5 +1,6 @@
 import { EventBus } from '../EventBus';
 import { Scene } from 'phaser';
+import { t } from '../i18n';
 
 export class GameOver extends Scene
 {
@@ -20,7 +21,7 @@ export class GameOver extends Scene
         this.background = this.add.image(this.scale.width / 2, this.scale.height / 2, 'background');
         this.background.setAlpha(0.5);
 
-        this.gameOverText = this.add.text(this.scale.width / 2, this.scale.height / 2, 'Game Over', {
+        this.gameOverText = this.add.text(this.scale.width / 2, this.scale.height / 2, t('game.over'), {
             fontFamily: 'Arial Black', fontSize: 64, color: '#ffffff',
             stroke: '#000000', strokeThickness: 8,
             align: 'center'

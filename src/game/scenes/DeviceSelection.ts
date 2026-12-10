@@ -1,5 +1,6 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
+import { t } from '../i18n';
 
 type DeviceOption = {
     mode: 'pc' | 'mobile';
@@ -33,7 +34,7 @@ export class DeviceSelection extends Phaser.Scene
             strokeThickness: 6,
             align: 'center'
         }).setOrigin(0.5).setDepth(10);
-        this.prompt = this.add.text(0, 0, 'Select your device type', {
+        this.prompt = this.add.text(0, 0, t('device.prompt'), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '26px',
             color: '#f0d7a0',
@@ -41,8 +42,8 @@ export class DeviceSelection extends Phaser.Scene
         }).setOrigin(0.5).setDepth(10);
 
         this.options = [
-            this.createOption('pc', 'PC / Laptop', 'Keyboard + mouse'),
-            this.createOption('mobile', 'Mobile', 'Touch controls')
+            this.createOption('pc', t('device.pc'), t('device.pcSubtitle')),
+            this.createOption('mobile', t('device.mobile'), t('device.mobileSubtitle'))
         ];
         this.layout(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);

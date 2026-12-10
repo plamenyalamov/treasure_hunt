@@ -1,5 +1,6 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
+import { localizeServerMessage, t } from '../i18n';
 
 type MatchInfo = {
     roomId: string;
@@ -22,6 +23,7 @@ export class Multiplayer extends Phaser.Scene
     socket?: WebSocket;
     usernameInput!: Phaser.GameObjects.DOMElement;
     chatInput?: Phaser.GameObjects.DOMElement;
+    heading!: Phaser.GameObjects.Text;
     statusText!: Phaser.GameObjects.Text;
     chatText!: Phaser.GameObjects.Text;
     username = '';
@@ -41,21 +43,21 @@ export class Multiplayer extends Phaser.Scene
         const { width, height } = this.scale;
         this.cameras.main.setBackgroundColor(0x101b34);
         this.add.rectangle(width / 2, height / 2, width, height, 0x101b34);
-        this.add.text(width / 2, height * 0.18, 'MULTIPLAYER', {
+        this.heading = this.add.text(width / 2, height * 0.18, t('multiplayer.heading'), {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '42px',
             color: '#f4e9c7',
             stroke: '#c5ad75',
             strokeThickness: 4
         }).setOrigin(0.5);
-        const back = this.add.text(width / 2, height * 0.92, 'Return to menu  (Esc)', {
+        const back = this.add.text(width / 2, height * 0.92, t('multiplayer.back'), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '15px',
             color: '#c5ad75'
         }).setOrigin(0.5).setInteractive({ useHandCursor: true });
         back.on('pointerdown', this.returnToMenu, this);
 
-        this.statusText = this.add.text(width / 2, height * 0.34, 'Choose a username to join a 5-player match', {
+        this.statusText = this.add.text(width / 2, height * 0.34, t('multiplayer.chooseUsername'), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '21px',
             color: '#f0d7a0',
@@ -77,9 +79,9 @@ export class Multiplayer extends Phaser.Scene
 
         this.usernameInput = this.add.dom(width / 2, height * 0.51).createFromHTML(
             '<form style="display:flex;gap:8px;font:16px Arial,sans-serif">' +
-            '<input name="username" maxlength="20" required autocomplete="nickname" placeholder="Your username" ' +
+            `<input name="username" maxlength="20" required autocomplete="nickname" placeholder="${t('multiplayer.usernamePlaceholder')}" ` +
             'style="width:250px;padding:12px;border:2px solid #c5ad75;border-radius:6px;background:#17283b;color:#fff">' +
-            '<button style="padding:12px 18px;border:0;border-radius:6px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">Join match</button>' +
+            `<button style="padding:12px 18px;border:0;border-radius:6px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">${t('multiplayer.join')}</button>` +
             '</form>'
         ).setOrigin(0.5).setDepth(10);
 
@@ -103,13 +105,13 @@ export class Multiplayer extends Phaser.Scene
     {
         if (!username)
         {
-            this.errorText?.setText('Enter a username first.');
+            this.errorText?.setText(t('multiplayer.enterUsername'));
             return;
         }
 
         this.username = username.slice(0, 20);
         this.joining = true;
-        this.statusText.setText('Connecting to matchmaking server...');
+        this.statusText.setText(t('multiplayer.connecting'));
         this.errorText?.setText('');
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const endpoint = import.meta.env.VITE_MULTIPLAYER_URL || `${protocol}//${window.location.hostname}:8081`;
@@ -126,22 +128,22 @@ export class Multiplayer extends Phaser.Scene
             }
             catch
             {
-                this.errorText?.setText('Received an unreadable response from the matchmaking server.');
+                this.errorText?.setText(t('multiplayer.unreadable'));
             }
         };
         this.socket.addEventListener('message', this.messageHandler);
         this.socket.addEventListener('error', () =>
         {
             this.joining = false;
-            this.errorText?.setText(`Unable to connect to ${endpoint}. Start the multiplayer server and try again.`);
-            this.statusText.setText('Matchmaking connection failed');
+            this.errorText?.setText(t('multiplayer.cannotConnect', { endpoint }));
+            this.statusText.setText(t('multiplayer.connectionFailed'));
         });
         this.socket.addEventListener('close', () =>
         {
             if (!this.matched && this.joining)
             {
                 this.joining = false;
-                this.statusText.setText('Disconnected from matchmaking server.');
+                this.statusText.setText(t('multiplayer.disconnected'));
             }
         });
     }
@@ -150,7 +152,10 @@ export class Multiplayer extends Phaser.Scene
     {
         if (message.type === 'queue-state')
         {
-            this.statusText.setText(`Waiting for players... ${message.count || 1}/${message.roomSize || 5}`);
+            this.statusText.setText(t('multiplayer.waiting', {
+                count: message.count || 1,
+                roomSize: message.roomSize || 5
+            }));
             this.showLobbyChat();
         }
         else if (message.type === 'match-start' && message.match)
@@ -164,11 +169,13 @@ export class Multiplayer extends Phaser.Scene
         }
         else if (message.type === 'chat')
         {
-            this.addChatLine(message.username || 'Player', message.text || '', message.timestamp);
+            this.addChatLine(message.username || t('multiplayer.player'), message.text || '', message.timestamp);
         }
         else if (message.type === 'error')
         {
-            this.errorText?.setText(message.text || 'The server rejected the request.');
+            this.errorText?.setText(message.text
+                ? localizeServerMessage(message.text)
+                : t('multiplayer.serverRejected'));
         }
     }
 
@@ -179,9 +186,9 @@ export class Multiplayer extends Phaser.Scene
         this.usernameInput.setVisible(false);
         this.chatInput = this.add.dom(this.scale.width / 2, this.scale.height * 0.82).createFromHTML(
             '<form style="display:flex;gap:8px;font:15px Arial,sans-serif">' +
-            '<input name="message" maxlength="300" autocomplete="off" placeholder="Chat with players waiting..." ' +
+            `<input name="message" maxlength="300" autocomplete="off" placeholder="${t('multiplayer.chatPlaceholder')}" ` +
             'style="width:340px;padding:10px;border:2px solid #c5ad75;border-radius:6px;background:#17283b;color:#fff">' +
-            '<button style="padding:10px 15px;border:0;border-radius:6px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">Send</button>' +
+            `<button style="padding:10px 15px;border:0;border-radius:6px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">${t('multiplayer.send')}</button>` +
             '</form>'
         ).setOrigin(0.5).setDepth(10);
         this.chatInput.addListener('submit');
@@ -213,13 +220,7 @@ export class Multiplayer extends Phaser.Scene
 
     handleResize (size: Phaser.Structs.Size)
     {
-        this.children.list.forEach(child =>
-        {
-            if (child instanceof Phaser.GameObjects.Text && child.text === 'MULTIPLAYER')
-            {
-                child.setPosition(size.width / 2, size.height * 0.18);
-            }
-        });
+        this.heading.setPosition(size.width / 2, size.height * 0.18);
         this.statusText.setPosition(size.width / 2, size.height * 0.34);
         this.errorText?.setPosition(size.width / 2, size.height * 0.42);
         this.chatText.setPosition(size.width / 2, size.height * 0.62)

@@ -1,8 +1,18 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
+import { localizeServerMessage, t } from '../i18n';
+import { createGameHudControls, GameHudControls } from '../gameHud';
+import {
+    createLeaveConfirmationModal,
+    createSettingsModal,
+    ModalController,
+    SettingsModal
+} from '../settingsModal';
 
 type ClueSite = {
     position: { x: number; y: number };
+    riddleKey: 'game.clueRiver' | 'game.clueTracks' | 'game.cluePlane' |
+        'game.clueBrokenBridge' | 'game.clueTwinBridge' | 'game.clueVillage';
     riddle: string;
 };
 
@@ -23,8 +33,6 @@ type MultiplayerMessage = {
     timestamp?: string;
     summary?: string;
 };
-
-const FINAL_TREASURE_RIDDLE = "Along the broad river's far southern bend, seek the clearing where the grass turns gold; the shared treasure waits there.";
 
 function withSeededRandom<T> (seed: number, callback: () => T): T
 {
@@ -93,7 +101,10 @@ export class Game extends Phaser.Scene
     joystickBase?: Phaser.GameObjects.Arc;
     joystickThumb?: Phaser.GameObjects.Arc;
     actionButton?: Phaser.GameObjects.Container;
-    homeButton?: Phaser.GameObjects.Container;
+    gameHud?: GameHudControls;
+    settingsModal?: SettingsModal;
+    leaveModal?: ModalController;
+    gameModalOpen = false;
     portraitOverlay?: Phaser.GameObjects.Container;
     portraitBackdrop?: Phaser.GameObjects.Rectangle;
     portraitFrame?: Phaser.GameObjects.Rectangle;
@@ -106,7 +117,12 @@ export class Game extends Phaser.Scene
     multiplayerMatch?: MultiplayerMatch;
     multiplayerSocket?: WebSocket;
     multiplayerUsername = '';
-    remotePlayers = new Map<number, { sprite: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text }>();
+    remotePlayers = new Map<number, {
+        sprite: Phaser.GameObjects.Arc;
+        label: Phaser.GameObjects.Text;
+        username: string;
+        hintsFound: number;
+    }>();
     networkChat: string[] = [];
     networkChatMessages?: Phaser.GameObjects.DOMElement;
     chatMessagesElement?: HTMLDivElement;
@@ -117,6 +133,7 @@ export class Game extends Phaser.Scene
     chatOutsidePointerHandler?: (event: PointerEvent) => void;
     networkMessageHandler?: (event: MessageEvent<string>) => void;
     lastPositionSentAt = 0;
+    victoryUsername?: string;
     victoryPanel?: Phaser.GameObjects.Container;
 
     constructor ()
@@ -189,6 +206,10 @@ export class Game extends Phaser.Scene
             this.createStartOverlay();
         }
         this.createDeviceControls();
+        this.gameHud = createGameHudControls(
+            () => this.openLeaveConfirmation(),
+            () => this.openGameSettings()
+        );
         this.layoutUi(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
@@ -200,6 +221,10 @@ export class Game extends Phaser.Scene
             this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
             this.input.keyboard!.off('keydown', this.handleChatHotkey, this);
             this.input.keyboard!.off('keydown-ESC', this.handleGameEscape, this);
+            this.settingsModal?.close();
+            this.leaveModal?.close();
+            this.gameHud?.destroy();
+            this.gameHud = undefined;
             this.multiplayerSocket?.removeEventListener('message', this.networkMessageHandler!);
             this.multiplayerSocket?.close();
             if (this.chatOutsidePointerHandler)
@@ -666,27 +691,33 @@ export class Game extends Phaser.Scene
         return [
             {
                 position: riverPosition,
-                riddle: 'Where blue water parts the island and a tawny bank curls around the bend, seek the glint beside the reeds.'
+                riddleKey: 'game.clueRiver',
+                riddle: t('game.clueRiver')
             },
             {
                 position: railroadPosition,
-                riddle: 'Follow the abandoned iron rails, where weathered sleepers stitch the green together. A scrap waits close by.'
+                riddleKey: 'game.clueTracks',
+                riddle: t('game.clueTracks')
             },
             {
                 position: planePosition,
-                riddle: 'Near the fallen bird of iron, its broken wings spread across the grass, a clue waits in the shadow of the wreck.'
+                riddleKey: 'game.cluePlane',
+                riddle: t('game.cluePlane')
             },
             {
                 position: { x: this.bridges[0].x, y: this.bridges[0].y },
-                riddle: 'At the timber crossing where one guardrail breaks its line, search the planks above the running water.'
+                riddleKey: 'game.clueBrokenBridge',
+                riddle: t('game.clueBrokenBridge')
             },
             {
                 position: { x: this.bridges[1].x, y: this.bridges[1].y },
-                riddle: 'Seek the sturdy timber span, its twin rails marching across the river above the blue current.'
+                riddleKey: 'game.clueTwinBridge',
+                riddle: t('game.clueTwinBridge')
             },
             {
                 position: { ...this.villagePosition },
-                riddle: 'Three little rooftops gather around a quiet square. Search the bare heart of that tiny village.'
+                riddleKey: 'game.clueVillage',
+                riddle: t('game.clueVillage')
             }
         ];
     }
@@ -826,7 +857,9 @@ export class Game extends Phaser.Scene
 
     createHud ()
     {
-        const mode = this.isMultiplayer ? `MULTIPLAYER  -  ${this.multiplayerUsername}` : 'SINGLEPLAYER';
+        const mode = this.isMultiplayer
+            ? t('game.modeMulti', { username: this.multiplayerUsername })
+            : t('game.modeSingle');
         this.hudBackground = this.add.rectangle(512, 70, 720, 132, 0x102119, 0.9)
             .setOrigin(0.5)
             .setScrollFactor(0)
@@ -840,7 +873,7 @@ export class Game extends Phaser.Scene
             align: 'center'
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.hintCounter = this.add.text(512, 48, `Hints  0 / ${this.totalHints}`, {
+        this.hintCounter = this.add.text(512, 48, t('game.hints', { found: 0, total: this.totalHints }), {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '21px',
             color: '#f4d78b',
@@ -855,9 +888,11 @@ export class Game extends Phaser.Scene
             wordWrap: { width: 680 }
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.controlsHint = this.add.text(24, 736, this.isMultiplayer
-            ? 'Move: WASD / Arrow Keys\nInteract: E\nChat: T (Enter to send, Esc to close)'
-            : 'Move: WASD / Arrow Keys\nInteract: E', {
+        this.controlsHint = this.add.text(24, 736, [
+            t('game.movePc'),
+            t('game.interact'),
+            ...(this.isMultiplayer ? [t('game.chatHint')] : [])
+        ].join('\n'), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '13px',
             color: '#edf1df',
@@ -885,27 +920,27 @@ export class Game extends Phaser.Scene
         this.startOverlay.add([
             this.add.rectangle(0, 0, 700, 420, 0xc5ad75),
             this.add.rectangle(0, 0, 690, 410, 0x1d3027),
-            this.add.text(0, -157, 'WELCOME TO THE HUNT', {
+            this.add.text(0, -157, t('game.welcome'), {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '32px',
                 color: '#f4e9c7',
                 align: 'center'
             }).setOrigin(0.5),
-            this.add.text(0, -104, 'Find each hidden hint; every riddle leads to the next landmark.', {
+            this.add.text(0, -104, t('game.welcomeDescription'), {
                 fontFamily: 'Arial, sans-serif',
                 fontSize: '17px',
                 color: '#d5ddcb',
                 align: 'center'
             }).setOrigin(0.5),
             this.add.text(0, -52, this.deviceMode === 'mobile'
-                ? 'Move with the virtual joystick'
-                : 'Move with WASD or the Arrow keys', {
+                ? t('game.moveWelcomeMobile')
+                : t('game.moveWelcomePc'), {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '21px',
                 color: '#f4d78b',
                 align: 'center'
             }).setOrigin(0.5),
-            this.add.text(0, 4, 'FIRST RIDDLE', {
+            this.add.text(0, 4, t('game.firstRiddle'), {
                 fontFamily: 'Arial, sans-serif',
                 fontSize: '14px',
                 color: '#c1cdaa',
@@ -920,8 +955,8 @@ export class Game extends Phaser.Scene
                 wordWrap: { width: 580 }
             }).setOrigin(0.5),
             this.add.text(0, 159, this.deviceMode === 'mobile'
-                ? 'Tap anywhere here to start'
-                : 'Press WASD or any Arrow key to start', {
+                ? t('game.startMobile')
+                : t('game.startPc'), {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '20px',
                 color: '#ffe28a',
@@ -932,7 +967,11 @@ export class Game extends Phaser.Scene
         this.startOverlay.setDepth(6000);
         if (this.deviceMode === 'mobile')
         {
-            this.startOverlay.setSize(700, 420).setInteractive({ useHandCursor: true });
+            this.startOverlay.setSize(700, 420).setInteractive(
+                new Phaser.Geom.Rectangle(-350, -210, 700, 420),
+                Phaser.Geom.Rectangle.Contains
+            );
+            this.startOverlay.input!.cursor = 'pointer';
             this.startOverlay.on('pointerup', this.dismissStartOverlay, this);
         }
     }
@@ -977,7 +1016,7 @@ export class Game extends Phaser.Scene
         tapIcon.lineTo(-4, 19);
         tapIcon.lineTo(-12, 12);
         tapIcon.strokePath();
-        const tapLabel = this.add.text(0, 36, 'TAP', {
+        const tapLabel = this.add.text(0, 36, t('game.tap'), {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '13px',
             color: '#fff2d6',
@@ -985,34 +1024,13 @@ export class Game extends Phaser.Scene
         }).setOrigin(0.5);
         this.actionButton.add([actionShadow, actionFace, tapIcon, tapLabel]);
         this.actionButton.setSize(116, 116);
-        this.actionButton.setInteractive({ useHandCursor: true });
+        this.actionButton.setInteractive(
+            new Phaser.Geom.Rectangle(-58, -58, 116, 116),
+            Phaser.Geom.Rectangle.Contains
+        );
+        this.actionButton.input!.cursor = 'pointer';
         this.actionButton.setScrollFactor(0).setDepth(5502);
         this.actionButton.on('pointerdown', this.tryInteract, this);
-
-        this.homeButton = this.add.container(0, 0);
-        const homeFace = this.add.circle(0, 0, 34, 0x142338, 0.82)
-            .setStrokeStyle(2, 0xe4c98a, 0.9);
-        const homeIcon = this.add.graphics();
-        homeIcon.lineStyle(3, 0xfff2d6, 1);
-        homeIcon.beginPath();
-        homeIcon.moveTo(-17, 0);
-        homeIcon.lineTo(0, -15);
-        homeIcon.lineTo(17, 0);
-        homeIcon.lineTo(12, 0);
-        homeIcon.lineTo(12, 15);
-        homeIcon.lineTo(3, 15);
-        homeIcon.lineTo(3, 6);
-        homeIcon.lineTo(-4, 6);
-        homeIcon.lineTo(-4, 15);
-        homeIcon.lineTo(-12, 15);
-        homeIcon.lineTo(-12, 0);
-        homeIcon.lineTo(-17, 0);
-        homeIcon.strokePath();
-        this.homeButton.add([homeFace, homeIcon]);
-        this.homeButton.setSize(72, 72);
-        this.homeButton.setInteractive({ useHandCursor: true });
-        this.homeButton.setScrollFactor(0).setDepth(11000);
-        this.homeButton.on('pointerdown', () => this.scene.start('MainMenu'));
 
         this.portraitOverlay = this.add.container(0, 0);
         this.portraitBackdrop = this.add.rectangle(
@@ -1021,7 +1039,7 @@ export class Game extends Phaser.Scene
         this.portraitFrame = this.add.rectangle(0, 0, 640, 210, 0x273b50, 0.98)
             .setStrokeStyle(3, 0xc5ad75, 1);
         this.portraitPrompt = this.add.text(0, 0,
-            'Please rotate your device to landscape mode to play', {
+            t('game.portrait'), {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '27px',
                 color: '#f4e9c7',
@@ -1040,14 +1058,15 @@ export class Game extends Phaser.Scene
     layoutUi (width: number, height: number)
     {
         const centerX = width / 2;
-        const hudWidth = Math.max(220, Math.min(720, width - 24));
-        this.hudBackground.setPosition(centerX, 70).setSize(hudWidth, 132);
-        this.modeText.setPosition(centerX, 20);
-        this.hintCounter.setPosition(centerX, 48);
-        this.hintStatus.setPosition(centerX, 88).setWordWrapWidth(hudWidth - 32);
+        const hudInset = width < 560 ? 112 : 0;
+        const hudCenterX = centerX + hudInset / 2;
+        const hudWidth = Math.max(160, Math.min(720, width - 24 - hudInset));
+        this.hudBackground.setPosition(hudCenterX, 70).setSize(hudWidth, 132);
+        this.modeText.setPosition(hudCenterX, 20);
+        this.hintCounter.setPosition(hudCenterX, 48);
+        this.hintStatus.setPosition(hudCenterX, 88).setWordWrapWidth(hudWidth - 32);
         this.controlsHint.setVisible(this.deviceMode === 'pc')
             .setPosition(24, height - 38);
-
         if (this.overlayBackdrop)
         {
             this.overlayBackdrop.setPosition(centerX, height / 2).setSize(width, height);
@@ -1088,13 +1107,12 @@ export class Game extends Phaser.Scene
             const actionX = width - this.joystickRadius - 28;
             this.actionButton?.setPosition(actionX, controlY)
                 .setScale(Math.min(1, this.joystickRadius / 48));
-            this.homeButton?.setPosition(46, 46)
-                .setScale(Math.min(1, width / 420, height / 500));
         }
     }
 
     handleStartKey (event: KeyboardEvent)
     {
+        if (this.gameModalOpen) return;
         if (![
             'KeyW', 'KeyA', 'KeyS', 'KeyD',
             'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
@@ -1109,7 +1127,7 @@ export class Game extends Phaser.Scene
     handleChatHotkey (event: KeyboardEvent)
     {
         if (!this.isMultiplayer || this.deviceMode !== 'pc' || event.code !== 'KeyT' ||
-            this.isChatInputFocused() || this.chatInputElement === undefined)
+            this.gameModalOpen || this.isChatInputFocused() || this.chatInputElement === undefined)
         {
             return;
         }
@@ -1120,13 +1138,23 @@ export class Game extends Phaser.Scene
 
     handleGameEscape ()
     {
+        if (this.settingsModal)
+        {
+            this.settingsModal.close();
+            return;
+        }
+        if (this.leaveModal)
+        {
+            this.leaveModal.close();
+            return;
+        }
         if (this.isChatInputFocused())
         {
             this.releaseChatFocus();
             return;
         }
 
-        this.scene.start('MainMenu');
+        this.openLeaveConfirmation();
     }
 
     isChatInputFocused ()
@@ -1159,6 +1187,189 @@ export class Game extends Phaser.Scene
         }
     };
 
+    openGameSettings ()
+    {
+        if (this.gameModalOpen) return;
+        this.pauseForModal();
+        this.settingsModal = createSettingsModal(
+            this.deviceMode,
+            () =>
+            {
+                this.refreshLocalizedUi();
+                this.gameHud?.refresh();
+            },
+            () =>
+            {
+                this.settingsModal = undefined;
+                this.gameModalOpen = false;
+                this.game.canvas.focus();
+            }
+        );
+    }
+
+    openLeaveConfirmation ()
+    {
+        if (this.gameModalOpen) return;
+        this.pauseForModal();
+        this.leaveModal = createLeaveConfirmationModal(
+            () => this.returnToMainMenu(),
+            () =>
+            {
+                this.leaveModal = undefined;
+                this.gameModalOpen = false;
+                this.game.canvas.focus();
+            }
+        );
+    }
+
+    returnToMainMenu ()
+    {
+        this.player.setVelocity(0, 0);
+        this.player.setPosition(this.playerStart.x, this.playerStart.y);
+        this.hintsFound = 0;
+        this.gameStarted = false;
+        this.gameComplete = false;
+        this.nearbyCollectible = undefined;
+        this.finalTreasurePosition = { x: 0, y: 0 };
+        this.hintPositions = [];
+        this.clueRoute = [];
+        this.clueSites = [];
+        this.networkChat = [];
+        this.joystickVector = { x: 0, y: 0 };
+        this.joystickPointerId = null;
+        this.remotePlayers.forEach(remote =>
+        {
+            remote.sprite.destroy();
+            remote.label.destroy();
+        });
+        this.remotePlayers.clear();
+
+        if (this.multiplayerSocket && this.multiplayerSocket.readyState < WebSocket.CLOSING)
+        {
+            this.multiplayerSocket.close(1000, 'Player left the match');
+        }
+        this.registry.set('gameMode', null);
+        this.registry.set('multiplayerMatch', null);
+        this.registry.set('multiplayerUsername', '');
+        this.registry.set('multiplayerSocket', null);
+        this.gameHud?.destroy();
+        this.gameHud = undefined;
+        this.scene.start('MainMenu');
+    }
+
+    pauseForModal ()
+    {
+        this.gameModalOpen = true;
+        this.releaseChatFocus();
+        this.player.setVelocity(0, 0);
+        this.joystickVector = { x: 0, y: 0 };
+        this.joystickPointerId = null;
+        if (this.joystickBase && this.joystickThumb)
+        {
+            this.joystickThumb.setPosition(this.joystickBase.x, this.joystickBase.y);
+        }
+    }
+
+    refreshLocalizedUi ()
+    {
+        for (const site of this.clueRoute)
+        {
+            site.riddle = t(site.riddleKey);
+        }
+        this.modeText.setText(this.isMultiplayer
+            ? t('game.modeMulti', { username: this.multiplayerUsername })
+            : t('game.modeSingle'));
+        this.hintCounter.setText(t('game.hints', {
+            found: this.hintsFound,
+            total: this.totalHints
+        }));
+        const riddle = this.gameComplete
+            ? t('game.treasureFound')
+            : this.hintsFound < this.hintPositions.length
+                ? this.clueRoute[this.hintsFound].riddle
+                : this.isMultiplayer
+                    ? t('game.finalRiddle')
+                    : this.clueRoute[this.hintsFound].riddle;
+        this.hintStatus.setText(riddle);
+        this.controlsHint.setText([
+            t('game.movePc'),
+            t('game.interact'),
+            ...(this.isMultiplayer ? [t('game.chatHint')] : [])
+        ].join('\n'));
+
+        if (this.interactionPrompt.visible)
+        {
+            this.interactionPrompt.setText(this.deviceMode === 'pc'
+                ? t('game.collectPc')
+                : t('game.collectMobile'));
+        }
+        if (this.chatInputElement)
+        {
+            this.chatInputElement.placeholder = t('multiplayer.chatGamePlaceholder');
+            const sendButton = this.networkChatInput?.node.querySelector('button');
+            if (sendButton) sendButton.textContent = t('multiplayer.send');
+        }
+        this.remotePlayers.forEach(remote =>
+        {
+            remote.label.setText(t('game.playerLabel', {
+                username: remote.username,
+                hints: remote.hintsFound,
+                total: this.totalHints
+            }));
+        });
+
+        if (this.startOverlay)
+        {
+            const texts = [
+                t('game.welcome'),
+                t('game.welcomeDescription'),
+                this.deviceMode === 'mobile' ? t('game.moveWelcomeMobile') : t('game.moveWelcomePc'),
+                t('game.firstRiddle'),
+                this.clueRoute[0].riddle,
+                this.deviceMode === 'mobile' ? t('game.startMobile') : t('game.startPc')
+            ];
+            texts.forEach((text, index) =>
+            {
+                const child = this.startOverlay!.getAt(index + 2);
+                if (child instanceof Phaser.GameObjects.Text) child.setText(text);
+            });
+        }
+        const tapLabel = this.actionButton?.getAt(3);
+        if (tapLabel instanceof Phaser.GameObjects.Text) tapLabel.setText(t('game.tap'));
+        this.portraitPrompt?.setText(t('game.portrait'));
+
+        if (this.completionPanel)
+        {
+            const title = this.completionPanel.getAt(1);
+            const text = this.completionPanel.getAt(2);
+            if (title instanceof Phaser.GameObjects.Text) title.setText(t('game.islandComplete'));
+            if (text instanceof Phaser.GameObjects.Text) text.setText(t('game.youFoundTreasure'));
+        }
+        if (this.victoryPanel)
+        {
+            const title = this.victoryPanel.getAt(1);
+            const message = this.victoryPanel.getAt(2);
+            const summary = this.victoryPanel.getAt(3);
+            if (title instanceof Phaser.GameObjects.Text)
+            {
+                title.setText(t('game.victoryTitle', {
+                    username: this.victoryUsername || this.multiplayerUsername
+                }));
+            }
+            if (message instanceof Phaser.GameObjects.Text) message.setText(t('game.victoryMessage'));
+            if (summary instanceof Phaser.GameObjects.Text)
+            {
+                summary.setText(t('game.victorySummary', {
+                    username: this.victoryUsername || this.multiplayerUsername
+                }));
+            }
+            const returnButton = this.victoryPanel.getAt(4);
+            const replayButton = this.victoryPanel.getAt(5);
+            if (returnButton instanceof Phaser.GameObjects.Text) returnButton.setText(t('game.returnMenu'));
+            if (replayButton instanceof Phaser.GameObjects.Text) replayButton.setText(t('game.playAgain'));
+        }
+    }
+
     dismissStartOverlay ()
     {
         if (this.gameStarted) return;
@@ -1173,7 +1384,11 @@ export class Game extends Phaser.Scene
 
     handleTouchPointerDown (pointer: Phaser.Input.Pointer)
     {
-        if (this.portraitMode || !this.gameStarted || !this.joystickBase) return;
+        if (this.isGameUiPointer(pointer) || this.portraitMode || this.gameModalOpen ||
+            !this.gameStarted || !this.joystickBase)
+        {
+            return;
+        }
 
         const distance = Phaser.Math.Distance.Between(
             pointer.x, pointer.y, this.joystickBase.x, this.joystickBase.y
@@ -1186,6 +1401,7 @@ export class Game extends Phaser.Scene
 
     handleTouchPointerMove (pointer: Phaser.Input.Pointer)
     {
+        if (this.isGameUiPointer(pointer)) return;
         if (pointer.id === this.joystickPointerId)
         {
             this.updateJoystick(pointer);
@@ -1194,11 +1410,29 @@ export class Game extends Phaser.Scene
 
     handleTouchPointerUp (pointer: Phaser.Input.Pointer)
     {
+        if (this.isGameUiPointer(pointer))
+        {
+            if (pointer.id !== this.joystickPointerId) return;
+            this.joystickPointerId = null;
+            this.joystickVector = { x: 0, y: 0 };
+            if (this.joystickBase && this.joystickThumb)
+            {
+                this.joystickThumb.setPosition(this.joystickBase.x, this.joystickBase.y);
+            }
+            return;
+        }
         if (pointer.id !== this.joystickPointerId) return;
 
         this.joystickPointerId = null;
         this.joystickVector = { x: 0, y: 0 };
         this.joystickThumb?.setPosition(this.joystickBase!.x, this.joystickBase!.y);
+    }
+
+    isGameUiPointer (pointer: Phaser.Input.Pointer)
+    {
+        return [pointer.event.target, pointer.downElement, pointer.upElement].some(target =>
+            target instanceof Element && target.closest('.hud-controls, .game-modal') !== null
+        );
     }
 
     updateJoystick (pointer: Phaser.Input.Pointer)
@@ -1253,8 +1487,8 @@ export class Game extends Phaser.Scene
         if (nearest)
         {
             this.interactionPrompt.setText(this.deviceMode === 'pc'
-                ? 'Press [E] to collect'
-                : 'Tap to collect');
+                ? t('game.collectPc')
+                : t('game.collectMobile'));
             this.interactionPrompt.setPosition(nearest.x, nearest.y - 44).setVisible(true);
         }
         else
@@ -1265,7 +1499,7 @@ export class Game extends Phaser.Scene
 
     tryInteract ()
     {
-        if (!this.gameStarted || this.portraitMode || !this.nearbyCollectible) return;
+        if (this.gameModalOpen || !this.gameStarted || this.portraitMode || !this.nearbyCollectible) return;
         this.collectCollectible(this.nearbyCollectible);
     }
 
@@ -1278,20 +1512,20 @@ export class Game extends Phaser.Scene
         if (collectible.getData('type') === 'hint')
         {
             this.hintsFound++;
-            this.hintCounter.setText(`Hints  ${this.hintsFound} / ${this.totalHints}`);
+            this.hintCounter.setText(t('game.hints', { found: this.hintsFound, total: this.totalHints }));
 
             if (this.hintsFound < this.hintPositions.length)
             {
                 const nextRiddle = this.clueRoute[this.hintsFound].riddle;
                 this.revealHint(this.hintsFound);
                 this.hintStatus.setText(nextRiddle);
-                this.showMessage('A new riddle is revealed!', '#ffe28a');
+                this.showMessage(t('game.newRiddle'), '#ffe28a');
             }
             else
             {
                 this.revealFinalTreasure();
-                this.hintStatus.setText(this.isMultiplayer ? FINAL_TREASURE_RIDDLE : this.clueRoute[this.hintsFound].riddle);
-                this.showMessage('The final riddle points to the treasure!', '#ffe28a');
+                this.hintStatus.setText(this.isMultiplayer ? t('game.finalRiddle') : this.clueRoute[this.hintsFound].riddle);
+                this.showMessage(t('game.finalRiddleRevealed'), '#ffe28a');
             }
 
             return;
@@ -1305,18 +1539,18 @@ export class Game extends Phaser.Scene
 
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
-        this.hintStatus.setText('Treasure found!');
-        this.showMessage('You found the treasure!', '#ffe28a');
+        this.hintStatus.setText(t('game.treasureFound'));
+        this.showMessage(t('game.youFoundTreasure'), '#ffe28a');
 
         this.completionPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         this.completionPanel.add(this.add.rectangle(0, 0, 510, 150, 0x101b16, 0.94));
-        this.completionPanel.add(this.add.text(0, -19, 'Island complete!', {
+        this.completionPanel.add(this.add.text(0, -19, t('game.islandComplete'), {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '38px',
             color: '#ffe28a',
             align: 'center'
         }).setOrigin(0.5));
-        this.completionPanel.add(this.add.text(0, 36, 'You found the treasure!', {
+        this.completionPanel.add(this.add.text(0, 36, t('game.youFoundTreasure'), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '18px',
             color: '#d5ddcb',
@@ -1356,6 +1590,11 @@ export class Game extends Phaser.Scene
             return;
         }
         if (!this.gameStarted)
+        {
+            this.player.setVelocity(0, 0);
+            return;
+        }
+        if (this.gameModalOpen)
         {
             this.player.setVelocity(0, 0);
             return;
@@ -1431,9 +1670,9 @@ export class Game extends Phaser.Scene
         }
         this.networkChatInput = this.add.dom(width - 180, height - 43).createFromHTML(
             '<form style="display:flex;gap:5px;font:13px Arial,sans-serif">' +
-            '<input name="message" maxlength="300" autocomplete="off" placeholder="Type a message..." ' +
+            `<input name="message" maxlength="300" autocomplete="off" placeholder="${t('multiplayer.chatGamePlaceholder')}" ` +
             'style="width:218px;padding:8px;border:1px solid #c5ad75;border-radius:4px;background:#17283b;color:#fff">' +
-            '<button style="padding:8px;border:0;border-radius:4px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">Send</button>' +
+            `<button style="padding:8px;border:0;border-radius:4px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">${t('multiplayer.send')}</button>` +
             '</form>'
         ).setOrigin(0.5).setScrollFactor(0).setDepth(5202);
         this.chatInputElement = this.networkChatInput.node.querySelector('input') ?? undefined;
@@ -1493,40 +1732,55 @@ export class Game extends Phaser.Scene
                     const sprite = this.add.circle(message.x, message.y, 13, 0xd9895b)
                         .setStrokeStyle(3, 0xf4e9c7).setDepth(1000);
                     const label = this.add.text(message.x, message.y - 27,
-                        `${message.username} (${message.hintsFound || 0}/${this.totalHints})`, {
+                        t('game.playerLabel', {
+                            username: message.username,
+                            hints: message.hintsFound || 0,
+                            total: this.totalHints
+                        }), {
                         fontFamily: 'Arial, sans-serif',
                         fontSize: '13px',
                         color: '#fff2d6',
                         backgroundColor: '#102119cc',
                         padding: { x: 4, y: 2 }
                     }).setOrigin(0.5).setDepth(1001);
-                    remote = { sprite, label };
+                    remote = {
+                        sprite,
+                        label,
+                        username: message.username,
+                        hintsFound: message.hintsFound || 0
+                    };
                     this.remotePlayers.set(message.slot, remote);
                 }
                 remote.sprite.setPosition(message.x, message.y);
                 remote.label.setPosition(message.x, message.y - 27);
-                remote.label.setText(`${message.username} (${message.hintsFound || 0}/${this.totalHints})`);
+                remote.username = message.username;
+                remote.hintsFound = message.hintsFound || 0;
+                remote.label.setText(t('game.playerLabel', {
+                    username: message.username,
+                    hints: message.hintsFound || 0,
+                    total: this.totalHints
+                }));
             }
             else if (message.type === 'chat')
             {
                 const timestamp = message.timestamp
                     ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : '';
-                const chatLine = `[${timestamp}] ${message.username || 'Player'}: ${message.text || ''}`;
+                const chatLine = `[${timestamp}] ${message.username || t('multiplayer.player')}: ${message.text || ''}`;
                 this.networkChat.push(chatLine);
                 this.appendNetworkChatMessage(chatLine);
             }
             else if (message.type === 'victory' && message.username)
             {
-                this.showMultiplayerVictory(message.username, message.summary || '');
+                this.showMultiplayerVictory(message.username);
             }
             else if (message.type === 'player-left' && message.username)
             {
-                this.showMessage(`${message.username} left the match.`, '#f4d78b');
+                this.showMessage(t('game.leftMatch', { username: message.username }), '#f4d78b');
             }
             else if (message.type === 'error' && message.text)
             {
-                this.showMessage(message.text, '#ff9b83');
+                this.showMessage(localizeServerMessage(message.text), '#ff9b83');
             }
         };
         this.multiplayerSocket.addEventListener('message', this.networkMessageHandler);
@@ -1543,29 +1797,30 @@ export class Game extends Phaser.Scene
         this.chatMessagesElement.scrollTop = this.chatMessagesElement.scrollHeight;
     }
 
-    showMultiplayerVictory (username: string, summary: string)
+    showMultiplayerVictory (username: string)
     {
         if (this.gameComplete) return;
+        this.victoryUsername = username;
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
         this.victoryPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         const panelWidth = Math.min(700, this.scale.width - 32);
         this.victoryPanel.add(this.add.rectangle(0, 0, panelWidth, 270, 0x101b16, 0.97)
             .setStrokeStyle(3, 0xc5ad75));
-        this.victoryPanel.add(this.add.text(0, -82, `Player: ${username} : HAD WON!`, {
+        this.victoryPanel.add(this.add.text(0, -82, t('game.victoryTitle', { username }), {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: `${Math.min(34, this.scale.width * 0.055)}px`,
             color: '#ffe28a',
             align: 'center',
             wordWrap: { width: panelWidth - 36 }
         }).setOrigin(0.5));
-        this.victoryPanel.add(this.add.text(0, -32, 'Congratulations! The treasure is theirs!', {
+        this.victoryPanel.add(this.add.text(0, -32, t('game.victoryMessage'), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '20px',
             color: '#f4e9c7',
             align: 'center'
         }).setOrigin(0.5));
-        this.victoryPanel.add(this.add.text(0, 8, summary, {
+        this.victoryPanel.add(this.add.text(0, 8, t('game.victorySummary', { username }), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '16px',
             color: '#d5ddcb',
@@ -1585,8 +1840,8 @@ export class Game extends Phaser.Scene
             button.on('pointerdown', action);
             this.victoryPanel!.add(button);
         };
-        addButton('Return to menu', -105, () => this.scene.start('MainMenu'));
-        addButton('Play again', 105, () => this.scene.start('Multiplayer'));
+        addButton(t('game.returnMenu'), -105, () => this.scene.start('MainMenu'));
+        addButton(t('game.playAgain'), 105, () => this.scene.start('Multiplayer'));
         this.victoryPanel.setScrollFactor(0).setDepth(7000);
         this.layoutUi(this.scale.width, this.scale.height);
     }

@@ -1,13 +1,17 @@
 import { GameObjects, Scene } from 'phaser';
+import * as Phaser from 'phaser';
 
 import { EventBus } from '../EventBus';
+import { t } from '../i18n';
+import { createSettingsModal, SettingsModal } from '../settingsModal';
 
 export class MainMenu extends Scene
 {
     background!: GameObjects.Graphics;
     title: GameObjects.Text;
+    versionTag!: GameObjects.Text;
     menuButtons: GameObjects.Container[] = [];
-    settingsPanel?: GameObjects.Container;
+    settingsModal?: SettingsModal;
     quitPanel?: GameObjects.Container;
 
     constructor ()
@@ -30,25 +34,28 @@ export class MainMenu extends Scene
         }).setOrigin(0.5).setDepth(100);
 
         this.menuButtons = [
-            this.createMenuButton('Singleplayer', () => this.startGame('single')),
-            this.createMenuButton('Multiplayer', () => this.startGame('multi')),
-            this.createMenuButton('Settings', () => this.openSettings()),
-            this.createMenuButton('Quit', () => this.quitGame())
+            this.createMenuButton(t('menu.singleplayer'), () => this.startGame('single')),
+            this.createMenuButton(t('menu.multiplayer'), () => this.startGame('multi')),
+            this.createMenuButton(t('menu.settings'), () => this.openSettings()),
+            this.createMenuButton(t('menu.quit'), () => this.quitGame())
         ];
+        this.versionTag = this.add.text(0, 0, 'V 0.8.2 beta', {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '14px',
+            color: '#f4e9c7',
+            backgroundColor: '#101b34aa',
+            padding: { x: 8, y: 4 }
+        }).setOrigin(1, 1).setAlpha(0.82).setDepth(100);
         this.layoutMenu(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
         {
             this.scale.off('resize', this.handleResize, this);
+            this.input.keyboard?.off('keydown-ESC', this.handleEscape, this);
+            this.settingsModal?.close();
         });
 
-        this.input.keyboard?.on('keydown-ESC', () =>
-        {
-            if (this.settingsPanel)
-            {
-                this.closeSettings();
-            }
-        });
+        this.input.keyboard?.on('keydown-ESC', this.handleEscape, this);
 
         EventBus.emit('current-scene-ready', this);
     }
@@ -81,12 +88,8 @@ export class MainMenu extends Scene
             button.setData('baseScale', scale);
             button.setScale(scale);
         });
-
-        if (this.settingsPanel)
-        {
-            this.settingsPanel.setPosition(centerX, height / 2);
-            (this.settingsPanel.getAt(0) as GameObjects.Rectangle).setSize(width, height);
-        }
+        this.versionTag.setPosition(width - 18, height - 14)
+            .setFontSize(Math.max(12, Math.min(15, width * 0.015)));
 
         if (this.quitPanel)
         {
@@ -127,7 +130,11 @@ export class MainMenu extends Scene
         drawButton('rest');
         container.add([shadow, face, text]);
         container.setSize(390, 58);
-        container.setInteractive({ useHandCursor: true });
+        container.setInteractive(
+            new Phaser.Geom.Rectangle(-195, -29, 390, 58),
+            Phaser.Geom.Rectangle.Contains
+        );
+        container.input!.cursor = 'pointer';
         container.on('pointerover', () =>
         {
             drawButton('hover');
@@ -167,66 +174,30 @@ export class MainMenu extends Scene
 
     openSettings ()
     {
-        if (this.settingsPanel)
-        {
-            return;
-        }
-
-        const panel = this.add.container(this.scale.width / 2, this.scale.height / 2);
-        const backdrop = this.add.rectangle(0, 0, this.scale.width, this.scale.height, 0x07100c, 0.72);
-        const frame = this.add.rectangle(0, 0, 520, 330, 0xb49b68);
-        const fill = this.add.rectangle(0, 0, 512, 322, 0x1d3027);
-        const heading = this.add.text(0, -112, 'Settings', {
-            fontFamily: 'Arial Black, sans-serif',
-            fontSize: '34px',
-            color: '#f4e9c7',
-            align: 'center'
-        }).setOrigin(0.5);
-
-        const volume = this.add.text(0, -36, 'Master Volume  100%', {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '22px',
-            color: '#dbe2d3',
-            align: 'center'
-        }).setOrigin(0.5);
-
-        const deviceControls = this.registry.get('deviceMode') === 'mobile'
-            ? 'Controls  VIRTUAL JOYSTICK + TAP'
-            : 'Controls  WASD / ARROW KEYS';
-        const controls = this.add.text(0, 12, deviceControls, {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '18px',
-            color: '#aebdab',
-            align: 'center'
-        }).setOrigin(0.5);
-
-        panel.add([backdrop, frame, fill, heading, volume, controls]);
-        panel.setDepth(500);
-
-        const close = this.add.container(0, 140);
-        const closeBorder = this.add.rectangle(0, 0, 220, 48, 0xc5ad75);
-        const closeFill = this.add.rectangle(0, 0, 212, 40, 0x394d40);
-        const closeText = this.add.text(0, 0, 'Back', {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '20px',
-            color: '#f1ead5'
-        }).setOrigin(0.5);
-        close.add([closeBorder, closeFill, closeText]);
-        close.setSize(220, 48);
-        close.setInteractive({ useHandCursor: true });
-        close.on('pointerover', () => closeFill.setFillStyle(0x526456));
-        close.on('pointerout', () => closeFill.setFillStyle(0x394d40));
-        close.on('pointerdown', () => this.closeSettings());
-        close.setDepth(501);
-
-        panel.add(close);
-        this.settingsPanel = panel;
+        if (this.settingsModal) return;
+        this.settingsModal = createSettingsModal(
+            this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc',
+            this.refreshMenuLabels,
+            () =>
+            {
+                this.settingsModal = undefined;
+                this.game.canvas.focus();
+            }
+        );
     }
 
-    closeSettings ()
+    refreshMenuLabels = () =>
     {
-        this.settingsPanel?.destroy();
-        this.settingsPanel = undefined;
+        const keys = ['menu.singleplayer', 'menu.multiplayer', 'menu.settings', 'menu.quit'] as const;
+        this.menuButtons.forEach((button, index) =>
+        {
+            (button.getAt(2) as GameObjects.Text).setText(t(keys[index]));
+        });
+    }
+
+    handleEscape ()
+    {
+        this.settingsModal?.close();
     }
 
     quitGame ()
@@ -239,7 +210,7 @@ export class MainMenu extends Scene
             this.quitPanel.add(this.add.rectangle(
                 0, 0, this.scale.width, this.scale.height, 0x0a120e, 0.92
             ));
-            this.quitPanel.add(this.add.text(0, 0, 'Close this tab to quit', {
+            this.quitPanel.add(this.add.text(0, 0, t('menu.quitTab'), {
                 fontFamily: 'Arial, sans-serif',
                 fontSize: '30px',
                 color: '#f1ead5',
