@@ -37,3 +37,38 @@ body {
 #game-container canvas {
     touch-action: none;
 }
+
+.multiplayer-chat-messages {
+    box-sizing: border-box;
+    width: 300px;
+    height: 54px;
+    max-height: 54px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-color: rgba(197, 173, 117, 0.45) transparent;
+    scrollbar-width: thin;
+    scroll-behavior: smooth;
+}
+
+.multiplayer-chat-messages::-webkit-scrollbar {
+    width: 5px;
+}
+
+.multiplayer-chat-messages::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: rgba(197, 173, 117, 0.45);
+}
+
+.multiplayer-chat-messages::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.multiplayer-chat-message {
+    box-sizing: border-box;
+    height: 18px;
+    overflow: hidden;
+    color: #edf1df;
+    font: 13px/18px Arial, sans-serif;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

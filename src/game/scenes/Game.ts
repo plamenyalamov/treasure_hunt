@@ -108,9 +108,13 @@ export class Game extends Phaser.Scene
     multiplayerUsername = '';
     remotePlayers = new Map<number, { sprite: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text }>();
     networkChat: string[] = [];
-    networkChatText?: Phaser.GameObjects.Text;
+    networkChatMessages?: Phaser.GameObjects.DOMElement;
+    chatMessagesElement?: HTMLDivElement;
     networkChatPanel?: Phaser.GameObjects.Rectangle;
     networkChatInput?: Phaser.GameObjects.DOMElement;
+    chatInputElement?: HTMLInputElement;
+    chatTyping = false;
+    chatOutsidePointerHandler?: (event: PointerEvent) => void;
     networkMessageHandler?: (event: MessageEvent<string>) => void;
     lastPositionSentAt = 0;
     victoryPanel?: Phaser.GameObjects.Container;
@@ -194,8 +198,14 @@ export class Game extends Phaser.Scene
             this.input.off('pointermove', this.handleTouchPointerMove, this);
             this.input.off('pointerup', this.handleTouchPointerUp, this);
             this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
+            this.input.keyboard!.off('keydown', this.handleChatHotkey, this);
+            this.input.keyboard!.off('keydown-ESC', this.handleGameEscape, this);
             this.multiplayerSocket?.removeEventListener('message', this.networkMessageHandler!);
             this.multiplayerSocket?.close();
+            if (this.chatOutsidePointerHandler)
+            {
+                document.removeEventListener('pointerdown', this.chatOutsidePointerHandler);
+            }
             this.networkChatInput?.destroy();
             this.registry.set('multiplayerSocket', null);
         });
@@ -224,10 +234,8 @@ export class Game extends Phaser.Scene
         }
 
         this.input.keyboard!.on('keydown', this.handleStartKey, this);
-        this.input.keyboard!.on('keydown-ESC', () =>
-        {
-            this.scene.start('MainMenu');
-        });
+        this.input.keyboard!.on('keydown', this.handleChatHotkey, this);
+        this.input.keyboard!.on('keydown-ESC', this.handleGameEscape, this);
 
         EventBus.emit('current-scene-ready', this);
     }
@@ -847,7 +855,9 @@ export class Game extends Phaser.Scene
             wordWrap: { width: 680 }
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.controlsHint = this.add.text(24, 736, 'Move: WASD / Arrow Keys\nInteract: E', {
+        this.controlsHint = this.add.text(24, 736, this.isMultiplayer
+            ? 'Move: WASD / Arrow Keys\nInteract: E\nChat: T (Enter to send, Esc to close)'
+            : 'Move: WASD / Arrow Keys\nInteract: E', {
             fontFamily: 'Arial, sans-serif',
             fontSize: '13px',
             color: '#edf1df',
@@ -1096,6 +1106,59 @@ export class Game extends Phaser.Scene
         this.dismissStartOverlay();
     }
 
+    handleChatHotkey (event: KeyboardEvent)
+    {
+        if (!this.isMultiplayer || this.deviceMode !== 'pc' || event.code !== 'KeyT' ||
+            this.isChatInputFocused() || this.chatInputElement === undefined)
+        {
+            return;
+        }
+
+        event.preventDefault();
+        this.chatInputElement.focus();
+    }
+
+    handleGameEscape ()
+    {
+        if (this.isChatInputFocused())
+        {
+            this.releaseChatFocus();
+            return;
+        }
+
+        this.scene.start('MainMenu');
+    }
+
+    isChatInputFocused ()
+    {
+        return this.chatTyping || this.chatInputElement === document.activeElement;
+    }
+
+    releaseChatFocus ()
+    {
+        this.chatInputElement?.blur();
+        this.chatTyping = false;
+        this.game.canvas.focus();
+    }
+
+    handleChatInputKeyDown = (event: KeyboardEvent) =>
+    {
+        event.stopPropagation();
+        if (event.key === 'Escape')
+        {
+            event.preventDefault();
+            this.releaseChatFocus();
+        }
+    };
+
+    handleChatOutsidePointerDown = (event: PointerEvent) =>
+    {
+        if (this.isChatInputFocused() && !this.networkChatInput?.node.contains(event.target as Node))
+        {
+            this.releaseChatFocus();
+        }
+    };
+
     dismissStartOverlay ()
     {
         if (this.gameStarted) return;
@@ -1297,8 +1360,7 @@ export class Game extends Phaser.Scene
             this.player.setVelocity(0, 0);
             return;
         }
-        const chatFocused = this.networkChatInput?.node.contains(document.activeElement) || false;
-        if (chatFocused)
+        if (this.isChatInputFocused())
         {
             this.player.setVelocity(0, 0);
             return;
@@ -1358,13 +1420,15 @@ export class Game extends Phaser.Scene
         const height = this.scale.height;
         this.networkChatPanel = this.add.rectangle(width - 180, height - 108, 330, 170, 0x102119, 0.88)
             .setScrollFactor(0).setDepth(5200);
-        this.networkChatText = this.add.text(width - 330, height - 178, '', {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '13px',
-            color: '#edf1df',
-            wordWrap: { width: 290 },
-            lineSpacing: 4
-        }).setScrollFactor(0).setDepth(5201);
+        this.networkChatMessages = this.add.dom(width - 180, height - 108).createFromHTML(
+            '<div class="multiplayer-chat-messages" role="log" aria-live="polite"></div>'
+        ).setOrigin(0.5).setScrollFactor(0).setDepth(5201);
+        this.chatMessagesElement = this.networkChatMessages.node
+            .querySelector<HTMLDivElement>('.multiplayer-chat-messages') ?? undefined;
+        if (!this.chatMessagesElement)
+        {
+            throw new Error('Multiplayer chat message list was not created.');
+        }
         this.networkChatInput = this.add.dom(width - 180, height - 43).createFromHTML(
             '<form style="display:flex;gap:5px;font:13px Arial,sans-serif">' +
             '<input name="message" maxlength="300" autocomplete="off" placeholder="Type a message..." ' +
@@ -1372,6 +1436,22 @@ export class Game extends Phaser.Scene
             '<button style="padding:8px;border:0;border-radius:4px;background:#c5ad75;color:#17283b;font-weight:bold;cursor:pointer">Send</button>' +
             '</form>'
         ).setOrigin(0.5).setScrollFactor(0).setDepth(5202);
+        this.chatInputElement = this.networkChatInput.node.querySelector('input') ?? undefined;
+        if (!this.chatInputElement)
+        {
+            throw new Error('Multiplayer chat input element was not created.');
+        }
+        this.chatInputElement.addEventListener('focus', () =>
+        {
+            this.chatTyping = true;
+        });
+        this.chatInputElement.addEventListener('blur', () =>
+        {
+            this.chatTyping = false;
+        });
+        this.chatInputElement.addEventListener('keydown', this.handleChatInputKeyDown);
+        this.chatOutsidePointerHandler = this.handleChatOutsidePointerDown;
+        document.addEventListener('pointerdown', this.chatOutsidePointerHandler);
         this.networkChatInput.addListener('submit');
         this.networkChatInput.on('submit', (event: Event) =>
         {
@@ -1385,7 +1465,7 @@ export class Game extends Phaser.Scene
                 this.multiplayerSocket.send(JSON.stringify({ type: 'chat', text }));
             }
             if (input) input.value = '';
-            input?.focus();
+            this.releaseChatFocus();
         });
     }
 
@@ -1432,9 +1512,9 @@ export class Game extends Phaser.Scene
                 const timestamp = message.timestamp
                     ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : '';
-                this.networkChat.push(`[${timestamp}] ${message.username || 'Player'}: ${message.text || ''}`);
-                this.networkChat = this.networkChat.slice(-6);
-                this.networkChatText?.setText(this.networkChat.join('\n'));
+                const chatLine = `[${timestamp}] ${message.username || 'Player'}: ${message.text || ''}`;
+                this.networkChat.push(chatLine);
+                this.appendNetworkChatMessage(chatLine);
             }
             else if (message.type === 'victory' && message.username)
             {
@@ -1450,6 +1530,17 @@ export class Game extends Phaser.Scene
             }
         };
         this.multiplayerSocket.addEventListener('message', this.networkMessageHandler);
+    }
+
+    appendNetworkChatMessage (text: string)
+    {
+        if (!this.chatMessagesElement) return;
+
+        const message = document.createElement('div');
+        message.className = 'multiplayer-chat-message';
+        message.textContent = text;
+        this.chatMessagesElement.append(message);
+        this.chatMessagesElement.scrollTop = this.chatMessagesElement.scrollHeight;
     }
 
     showMultiplayerVictory (username: string, summary: string)
@@ -1503,7 +1594,7 @@ export class Game extends Phaser.Scene
     layoutMultiplayerChat (width: number, height: number)
     {
         this.networkChatPanel?.setPosition(width - 180, height - 108);
-        this.networkChatText?.setPosition(width - 330, height - 178);
+        this.networkChatMessages?.setPosition(width - 180, height - 108);
         this.networkChatInput?.setPosition(width - 180, height - 43);
     }
 
