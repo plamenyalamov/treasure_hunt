@@ -1,3 +1,4 @@
+import * as Phaser from 'phaser';
 import { Scene } from 'phaser';
 
 export class Preloader extends Scene
@@ -56,6 +57,7 @@ export class Preloader extends Scene
 
         this.load.image('logo', 'logo.png');
         this.load.image('star', 'star.png');
+
     }
 
     create ()
@@ -63,7 +65,64 @@ export class Preloader extends Scene
         //  When all the assets have loaded, it's often worth creating global objects here that the rest of the game can use.
         //  For example, you can define global animations here, so we can use them in other scenes.
 
-        //  Move to the MainMenu. You could also swap this for a Scene Transition, such as a camera fade.
-        this.scene.start('DeviceSelection');
+        ['logo', 'star', 'background'].forEach(key =>
+        {
+            if (this.textures.exists(key))
+            {
+                this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+            }
+        });
+
+        this.progressOutline.setVisible(false);
+        this.progressBar.setVisible(false);
+        this.loadOptionalAudio();
+    }
+
+    private async loadOptionalAudio ()
+    {
+        const audioFiles = [
+            'click',
+            'footstep',
+            'clue_collect',
+            'trap_hit',
+            'game_over',
+            'treasure_win',
+            'bg_jungle'
+        ];
+
+        const available: string[] = [];
+        await Promise.all(audioFiles.map(async key =>
+        {
+            try
+            {
+                const response = await fetch(`assets/sounds/${key}.mp3`, {
+                    method: 'HEAD',
+                    cache: 'no-store'
+                });
+                const contentType = response.headers.get('content-type') || '';
+                if (response.ok && contentType.includes('audio'))
+                {
+                    available.push(key);
+                }
+            }
+            catch
+            {
+                // Optional MP3s are allowed to be absent.
+            }
+        }));
+
+        if (available.length === 0)
+        {
+            this.scene.start('DeviceSelection');
+            return;
+        }
+
+        available.forEach(key =>
+        {
+            // TODO: Place <filename>.mp3 in assets/sounds/.
+            this.load.audio(key, `sounds/${key}.mp3`);
+        });
+        this.load.once('complete', () => this.scene.start('DeviceSelection'));
+        this.load.start();
     }
 }

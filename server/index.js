@@ -57,7 +57,8 @@ wss.on('connection', socket => {
         lastPositionAt: 0,
         x: null,
         y: null,
-        hintsFound: 0
+        hintsFound: 0,
+        character: 'male'
     };
 
     socket.on('message', raw => {
@@ -85,6 +86,7 @@ wss.on('connection', socket => {
             }
             if (waitingRoom.players.length === ROOM_SIZE) waitingRoom = createRoom();
             player.username = username;
+            player.character = message.character === 'female' ? 'female' : 'male';
             player.room = waitingRoom;
             player.slot = waitingRoom.players.length;
             waitingRoom.players.push(player);
@@ -124,6 +126,7 @@ wss.on('connection', socket => {
             player.x = x;
             player.y = y;
             player.hintsFound = Math.max(0, Math.min(5, Math.floor(Number(message.hintsFound) || 0)));
+            player.character = message.character === 'female' ? 'female' : 'male';
             room.players.forEach(member =>
             {
                 if (member !== player) send(member.socket, {
@@ -132,7 +135,8 @@ wss.on('connection', socket => {
                     username: player.username,
                     x,
                     y,
-                    hintsFound: player.hintsFound
+                    hintsFound: player.hintsFound,
+                    character: player.character
                 });
             });
         } else if (message.type === 'claim-treasure') {

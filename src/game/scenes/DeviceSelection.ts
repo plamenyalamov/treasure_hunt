@@ -1,6 +1,7 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 import { t } from '../i18n';
+import { playOptionalSound } from '../soundManager';
 
 type DeviceOption = {
     mode: 'pc' | 'mobile';
@@ -135,6 +136,7 @@ export class DeviceSelection extends Phaser.Scene
 
     selectDevice (mode: 'pc' | 'mobile')
     {
+        playOptionalSound(this, 'click');
         this.registry.set('deviceMode', mode);
         this.scene.start('MainMenu');
     }

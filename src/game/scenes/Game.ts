@@ -2,6 +2,7 @@ import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 import { localizeServerMessage, t } from '../i18n';
 import { createGameHudControls, GameHudControls } from '../gameHud';
+import { playOptionalSound } from '../soundManager';
 import {
     createLeaveConfirmationModal,
     createSettingsModal,
@@ -11,8 +12,6 @@ import {
 
 type ClueSite = {
     position: { x: number; y: number };
-    riddleKey: 'game.clueRiver' | 'game.clueTracks' | 'game.cluePlane' |
-        'game.clueBrokenBridge' | 'game.clueTwinBridge' | 'game.clueVillage';
     riddle: string;
 };
 
@@ -32,6 +31,7 @@ type MultiplayerMessage = {
     text?: string;
     timestamp?: string;
     summary?: string;
+    character?: 'male' | 'female';
 };
 
 function withSeededRandom<T> (seed: number, callback: () => T): T
@@ -67,7 +67,7 @@ export class Game extends Phaser.Scene
     portPosition = { x: 0, y: 0 };
     villagePosition = { x: 0, y: 0 };
     playerStart = { x: 480, y: 1900 };
-    totalHints = 5;
+    totalHints = 3;
     deviceMode: 'pc' | 'mobile' = 'pc';
     camera: Phaser.Cameras.Scene2D.Camera;
     player!: Phaser.Physics.Arcade.Sprite;
@@ -81,6 +81,7 @@ export class Game extends Phaser.Scene
     interactKey!: Phaser.Input.Keyboard.Key;
     collectibles!: Phaser.Physics.Arcade.StaticGroup;
     obstacles!: Phaser.Physics.Arcade.StaticGroup;
+    traps!: Phaser.Physics.Arcade.StaticGroup;
     hintsFound = 0;
     clueSites: ClueSite[] = [];
     clueRoute: ClueSite[] = [];
@@ -90,6 +91,7 @@ export class Game extends Phaser.Scene
     gameComplete = false;
     hintCounter!: Phaser.GameObjects.Text;
     hintStatus!: Phaser.GameObjects.Text;
+    livesText!: Phaser.GameObjects.Text;
     modeText!: Phaser.GameObjects.Text;
     startOverlay?: Phaser.GameObjects.Container;
     overlayBackdrop?: Phaser.GameObjects.Rectangle;
@@ -118,10 +120,11 @@ export class Game extends Phaser.Scene
     multiplayerSocket?: WebSocket;
     multiplayerUsername = '';
     remotePlayers = new Map<number, {
-        sprite: Phaser.GameObjects.Arc;
+        sprite: Phaser.GameObjects.Sprite;
         label: Phaser.GameObjects.Text;
         username: string;
         hintsFound: number;
+        character: 'male' | 'female';
     }>();
     networkChat: string[] = [];
     networkChatMessages?: Phaser.GameObjects.DOMElement;
@@ -135,6 +138,10 @@ export class Game extends Phaser.Scene
     lastPositionSentAt = 0;
     victoryUsername?: string;
     victoryPanel?: Phaser.GameObjects.Container;
+    lives = 5;
+    invulnerable = false;
+    waypointOverlay?: Phaser.GameObjects.Container;
+    lastFootstepAt = 0;
 
     constructor ()
     {
@@ -168,6 +175,8 @@ export class Game extends Phaser.Scene
             this.playerStart = { x: 480, y: 1900 };
         }
         this.hintsFound = 0;
+        this.lives = 5;
+        this.invulnerable = false;
         this.remotePlayers.clear();
         this.networkChat = [];
         this.victoryPanel = undefined;
@@ -193,8 +202,10 @@ export class Game extends Phaser.Scene
             this.createObstacles();
         }
         this.createHints();
+        this.createTraps();
         this.createPlayer();
         this.createHud();
+        playOptionalSound(this, 'bg_jungle', true);
         if (this.isMultiplayer)
         {
             this.gameStarted = true;
@@ -236,6 +247,7 @@ export class Game extends Phaser.Scene
         });
 
         this.physics.add.collider(this.player, this.obstacles);
+        this.physics.add.overlap(this.player, this.traps, this.hitTrap, undefined, this);
 
         this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
         this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
@@ -267,20 +279,11 @@ export class Game extends Phaser.Scene
 
     createTextures ()
     {
-        if (!this.textures.exists('player'))
-        {
-            const player = this.add.graphics();
-            player.fillStyle(0x17241d);
-            player.fillCircle(16, 16, 16);
-            player.fillStyle(0x5e8f70);
-            player.fillCircle(16, 16, 12);
-            player.fillStyle(0xd9c58b);
-            player.fillCircle(16, 12, 5);
-            player.fillStyle(0x26362d);
-            player.fillRect(8, 16, 16, 12);
-            player.generateTexture('player', 32, 32);
-            player.destroy();
-        }
+        this.createExplorerTexture('explorer-male', 'male');
+        this.createExplorerTexture('explorer-female', 'female');
+        this.createTrapTexture('spike-trap', 'spike');
+        this.createTrapTexture('blade-trap', 'blade');
+        this.createTrapTexture('vine-trap', 'vine');
 
         if (!this.textures.exists('treasure'))
         {
@@ -343,57 +346,157 @@ export class Game extends Phaser.Scene
 
         if (!this.textures.exists('crashed-plane'))
         {
-            const plane = this.add.graphics();
-            plane.fillStyle(0x343b37);
-            plane.fillRect(42, 8, 36, 104);
-            plane.fillStyle(0x69736a);
-            plane.fillTriangle(4, 38, 116, 48, 42, 62);
-            plane.fillTriangle(22, 86, 96, 95, 42, 104);
-            plane.fillStyle(0x9a4935);
-            plane.fillRect(48, 18, 24, 8);
-            plane.fillStyle(0x252b28);
-            plane.fillCircle(60, 16, 8);
-            plane.generateTexture('crashed-plane', 120, 120);
-            plane.destroy();
+            const ruin = this.add.graphics();
+            ruin.fillStyle(0x5f6658, 1);
+            ruin.fillRect(18, 20, 84, 84);
+            ruin.fillStyle(0x828574, 1);
+            ruin.fillRect(28, 14, 64, 96);
+            ruin.fillStyle(0x3f5145, 1);
+            ruin.fillRect(40, 34, 40, 76);
+            ruin.fillStyle(0x9f9b7e, 1);
+            ruin.fillTriangle(22, 22, 60, 4, 98, 22);
+            ruin.fillStyle(0x3f7042, 1);
+            ruin.fillCircle(27, 28, 18);
+            ruin.fillCircle(96, 87, 22);
+            ruin.generateTexture('crashed-plane', 120, 120);
+            ruin.destroy();
         }
 
         if (!this.textures.exists('port'))
         {
-            const port = this.add.graphics();
-            port.fillStyle(0x644b30);
-            port.fillRect(8, 54, 112, 22);
-            port.fillRect(28, 72, 15, 42);
-            port.fillRect(88, 72, 15, 42);
-            port.fillStyle(0x8e7048);
-            port.fillRect(18, 17, 58, 38);
-            port.fillStyle(0x5c4230);
-            port.fillTriangle(12, 19, 47, 0, 82, 19);
-            port.fillStyle(0x343b37);
-            port.fillRect(85, 35, 29, 19);
-            port.fillStyle(0xb59a68);
-            port.fillRect(28, 27, 12, 16);
-            port.fillRect(51, 27, 12, 16);
-            port.generateTexture('port', 128, 120);
-            port.destroy();
+            const gate = this.add.graphics();
+            gate.fillStyle(0x5d6456, 1);
+            gate.fillRect(14, 32, 100, 82);
+            gate.fillStyle(0x898a72, 1);
+            gate.fillRect(24, 20, 80, 94);
+            gate.fillStyle(0x263d31, 1);
+            gate.fillRect(43, 46, 42, 68);
+            gate.fillStyle(0x9d9b7d, 1);
+            gate.fillTriangle(18, 26, 64, 2, 110, 26);
+            gate.fillStyle(0x4f7f47, 1);
+            gate.fillCircle(22, 42, 18);
+            gate.fillCircle(105, 91, 20);
+            gate.generateTexture('port', 128, 120);
+            gate.destroy();
         }
 
         if (!this.textures.exists('village-house'))
         {
-            const house = this.add.graphics();
-            house.fillStyle(0x4c3928);
-            house.fillRect(12, 27, 40, 31);
-            house.fillStyle(0x9a6841);
-            house.fillTriangle(6, 30, 32, 7, 58, 30);
-            house.fillStyle(0xc5a16b);
-            house.fillRect(15, 31, 34, 24);
-            house.fillStyle(0x4b3930);
-            house.fillRect(28, 41, 9, 17);
-            house.fillStyle(0x9bc0b2);
-            house.fillRect(18, 35, 7, 8);
-            house.fillRect(39, 35, 7, 8);
-            house.generateTexture('village-house', 64, 64);
-            house.destroy();
+            const pillar = this.add.graphics();
+            pillar.fillStyle(0x6d725f, 1);
+            pillar.fillRect(19, 12, 26, 45);
+            pillar.fillStyle(0x96927a, 1);
+            pillar.fillRect(12, 7, 40, 10);
+            pillar.fillRect(12, 54, 40, 8);
+            pillar.fillStyle(0x3f7042, 1);
+            pillar.fillCircle(17, 18, 12);
+            pillar.fillCircle(46, 42, 14);
+            pillar.generateTexture('village-house', 64, 64);
+            pillar.destroy();
         }
+
+        [
+            'treasure', 'final-treasure', 'tree', 'rock',
+            'crashed-plane', 'port', 'village-house'
+        ].forEach(key =>
+        {
+            if (this.textures.exists(key))
+            {
+                this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+            }
+        });
+    }
+
+    createExplorerTexture (key: string, variant: 'male' | 'female')
+    {
+        if (this.textures.exists(key)) return;
+
+        const explorer = this.add.graphics();
+        explorer.fillStyle(0x1c2e24, 0.42);
+        explorer.fillEllipse(64, 111, 76, 26);
+        explorer.fillStyle(variant === 'female' ? 0x7f3f32 : 0x3f4f35, 1);
+        explorer.fillRoundedRect(34, 68, 60, 47, 18);
+        explorer.fillStyle(0x8f6a45, 1);
+        explorer.fillRoundedRect(41, 72, 46, 38, 14);
+        explorer.fillStyle(0xd4a467, 1);
+        explorer.fillRect(47, 75, 34, 8);
+        explorer.fillStyle(0x2d2a25, 1);
+        explorer.fillRoundedRect(26, 101, 28, 16, 7);
+        explorer.fillRoundedRect(74, 101, 28, 16, 7);
+        explorer.fillStyle(0xf1c58f, 1);
+        explorer.fillCircle(64, 49, 28);
+        explorer.fillStyle(variant === 'female' ? 0x5b302b : 0x3b3127, 1);
+        explorer.fillCircle(64, 33, 27);
+        explorer.fillStyle(0xf1c58f, 1);
+        explorer.fillCircle(64, 53, 23);
+        explorer.fillStyle(0x4a3526, 1);
+        explorer.fillRect(35, 30, 58, 12);
+        explorer.fillTriangle(39, 33, 89, 33, 64, 10);
+        explorer.fillStyle(0x83c9d1, 1);
+        explorer.fillRoundedRect(42, 48, 44, 13, 6);
+        explorer.fillStyle(0x273d3d, 1);
+        explorer.fillRoundedRect(47, 50, 14, 9, 4);
+        explorer.fillRoundedRect(67, 50, 14, 9, 4);
+        explorer.fillStyle(0x2d2a25, 1);
+        explorer.fillCircle(54, 54, 2);
+        explorer.fillCircle(74, 54, 2);
+        explorer.fillStyle(0x6d402e, 1);
+        explorer.fillRect(58, 66, 12, 3);
+        explorer.fillStyle(0xd1aa63, 1);
+        explorer.fillRoundedRect(43, 79, 42, 8, 4);
+        explorer.generateTexture(key, 128, 128);
+        explorer.destroy();
+        this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+    }
+
+    createTrapTexture (key: string, kind: 'spike' | 'blade' | 'vine')
+    {
+        if (this.textures.exists(key)) return;
+
+        const trap = this.add.graphics();
+        trap.fillStyle(0x4b4d40, 0.9);
+        trap.fillEllipse(48, 58, 82, 34);
+        if (kind === 'spike')
+        {
+            trap.fillStyle(0xbac0a9, 1);
+            for (let i = 0; i < 5; i++)
+            {
+                trap.fillTriangle(14 + i * 17, 62, 22 + i * 17, 14, 30 + i * 17, 62);
+            }
+            trap.fillStyle(0xd9d7bd, 1);
+            for (let i = 0; i < 5; i++)
+            {
+                trap.fillTriangle(18 + i * 17, 58, 22 + i * 17, 22, 26 + i * 17, 58);
+            }
+        }
+        else if (kind === 'blade')
+        {
+            trap.fillStyle(0x7a836f, 1);
+            trap.fillCircle(48, 48, 34);
+            trap.fillStyle(0xcbd1bf, 1);
+            trap.fillTriangle(48, 8, 70, 76, 26, 76);
+            trap.fillStyle(0x8a6b45, 1);
+            trap.fillCircle(48, 48, 9);
+        }
+        else
+        {
+            trap.lineStyle(8, 0x3f7042, 1);
+            trap.beginPath();
+            trap.moveTo(10, 62);
+            for (let i = 1; i <= 20; i++)
+            {
+                const x = 10 + i * 3.9;
+                const y = 62 - Math.sin(i / 20 * Math.PI * 2) * 26 - i * 1.2;
+                trap.lineTo(x, y);
+            }
+            trap.strokePath();
+            trap.fillStyle(0x65a65b, 1);
+            trap.fillCircle(18, 60, 9);
+            trap.fillCircle(76, 48, 11);
+        }
+        trap.generateTexture(key, 96, 96);
+        trap.destroy();
+        this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
     }
 
     createMap ()
@@ -404,7 +507,7 @@ export class Game extends Phaser.Scene
         this.featurePositions = [];
 
         const map = this.make.graphics({ x: 0, y: 0 });
-        map.fillStyle(this.isMultiplayer ? 0x948659 : 0x5f805e);
+        map.fillStyle(this.isMultiplayer ? 0x31553a : 0x31593b);
         map.fillRect(0, 0, this.mapWidth, this.mapHeight);
 
         for (let y = 0; y < this.mapHeight; y += 64)
@@ -412,15 +515,32 @@ export class Game extends Phaser.Scene
             for (let x = 0; x < this.mapWidth; x += 64)
             {
                 const shade = this.isMultiplayer
-                    ? (Math.random() < 0.5 ? 0xa59561 : 0x91804f)
-                    : (Math.random() < 0.5 ? 0x668a61 : 0x5b8058);
+                    ? (Math.random() < 0.5 ? 0x3d6842 : 0x2f5038)
+                    : (Math.random() < 0.5 ? 0x456f46 : 0x345d3b);
                 map.fillStyle(shade);
                 map.fillRect(x, y, 64, 64);
 
                 if (Math.random() < 0.34)
                 {
-                    map.fillStyle(0x78936c, 0.35);
+                    map.fillStyle(0x86a05e, 0.36);
                     map.fillCircle(x + Math.random() * 64, y + Math.random() * 64, 2 + Math.random() * 3);
+                }
+
+                for (let y = 90; y < this.mapHeight; y += 410)
+                {
+                    for (let x = 80; x < this.mapWidth; x += 520)
+                    {
+                        map.fillStyle(0x7d806d, 0.8);
+                        map.fillRect(x, y, 54, 88);
+                        map.fillStyle(0x626756, 0.9);
+                        map.fillRect(x - 8, y - 10, 70, 16);
+                        map.lineStyle(3, 0x4d5848, 0.65);
+                        map.lineBetween(x + 12, y + 18, x + 42, y + 18);
+                        map.lineBetween(x + 12, y + 50, x + 42, y + 50);
+                        map.fillStyle(0x4f7f47, 0.82);
+                        map.fillCircle(x + 8, y + 4, 19);
+                        map.fillCircle(x + 52, y + 82, 24);
+                    }
                 }
             }
         }
@@ -432,8 +552,8 @@ export class Game extends Phaser.Scene
         {
             riverPoints.push({ x, y: this.riverCenterY(x) });
         }
-        this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, this.isMultiplayer ? 0xc7a45e : 0x9b8659);
-        this.drawRiverStroke(map, riverPoints, this.riverWidth, this.isMultiplayer ? 0x267d83 : 0x397d83);
+        this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, this.isMultiplayer ? 0x9b8058 : 0x89734f);
+        this.drawRiverStroke(map, riverPoints, this.riverWidth, this.isMultiplayer ? 0x2b7278 : 0x34757a);
         this.drawRiverStroke(map, riverPoints, 14, this.isMultiplayer ? 0x91c1a8 : 0x78aaa3, 0.65);
 
         this.bridges = [this.mapWidth * 0.31, this.mapWidth * 0.69].map((x) => ({
@@ -448,6 +568,7 @@ export class Game extends Phaser.Scene
         }
         map.generateTexture('island-map', this.mapWidth, this.mapHeight);
         map.destroy();
+        this.textures.get('island-map').setFilter(Phaser.Textures.FilterMode.LINEAR);
 
         this.add.image(this.mapWidth / 2, this.mapHeight / 2, 'island-map').setDepth(-10);
     }
@@ -691,33 +812,27 @@ export class Game extends Phaser.Scene
         return [
             {
                 position: riverPosition,
-                riddleKey: 'game.clueRiver',
-                riddle: t('game.clueRiver')
+                riddle: 'Beside the sunlit riverbank, where vines curtain the old stone, seek the first carved clue.'
             },
             {
                 position: railroadPosition,
-                riddleKey: 'game.clueTracks',
-                riddle: t('game.clueTracks')
+                riddle: 'Follow the abandoned rails beneath the jungle canopy; a clue waits near the sleepers.'
             },
             {
                 position: planePosition,
-                riddleKey: 'game.cluePlane',
-                riddle: t('game.cluePlane')
+                riddle: 'Search the shadow of the fallen iron bird, swallowed by moss and ancient roots.'
             },
             {
                 position: { x: this.bridges[0].x, y: this.bridges[0].y },
-                riddleKey: 'game.clueBrokenBridge',
-                riddle: t('game.clueBrokenBridge')
+                riddle: 'At the crumbling crossing, where the rail has broken, a marker lies among the planks.'
             },
             {
                 position: { x: this.bridges[1].x, y: this.bridges[1].y },
-                riddleKey: 'game.clueTwinBridge',
-                riddle: t('game.clueTwinBridge')
+                riddle: 'Cross the twin-railed span and search the stone beyond the overgrown path.'
             },
             {
                 position: { ...this.villagePosition },
-                riddleKey: 'game.clueVillage',
-                riddle: t('game.clueVillage')
+                riddle: 'Three ruined roofs gather around a silent square; search the heart of the abandoned village.'
             }
         ];
     }
@@ -811,6 +926,27 @@ export class Game extends Phaser.Scene
         this.revealHint(0);
     }
 
+    createTraps ()
+    {
+        this.traps = this.physics.add.staticGroup();
+        const kinds = ['spike', 'blade', 'vine'] as const;
+        let created = 0;
+        for (let attempt = 0; attempt < 350 && created < 24; attempt++)
+        {
+            const position = this.randomLandPosition();
+            if (this.isNearFeature(position.x, position.y, 105)) continue;
+            if (Phaser.Math.Distance.Between(position.x, position.y, this.playerStart.x, this.playerStart.y) < 190) continue;
+
+            const kind = kinds[created % kinds.length];
+            const trap = this.traps.create(position.x, position.y, `${kind}-trap`) as Phaser.Physics.Arcade.Sprite;
+            trap.setDisplaySize(72, 72);
+            trap.setDepth(position.y - 1);
+            trap.setData('kind', kind);
+            trap.refreshBody();
+            created++;
+        }
+    }
+
     revealHint (index: number)
     {
         const position = this.hintPositions[index];
@@ -849,10 +985,14 @@ export class Game extends Phaser.Scene
         const start = this.isMultiplayer
             ? { x: this.mapWidth * (0.36 + slot * 0.07), y: this.mapHeight * 0.86 }
             : this.playerStart;
-        this.player = this.physics.add.sprite(start.x, start.y, 'player');
+        const character = this.registry.get('explorerCharacter') === 'female'
+            ? 'female'
+            : 'male';
+        this.player = this.physics.add.sprite(start.x, start.y, `explorer-${character}`);
         this.player.setCollideWorldBounds(true);
+        this.player.setDisplaySize(68, 68);
         this.player.setDepth(1000);
-        this.player.setCircle(13, 3, 3);
+        this.player.setCircle(26, 38, 38);
     }
 
     createHud ()
@@ -887,6 +1027,14 @@ export class Game extends Phaser.Scene
             align: 'center',
             wordWrap: { width: 680 }
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
+
+        this.livesText = this.add.text(24, 136, 'LIVES  ♥ ♥ ♥ ♥ ♥', {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '18px',
+            color: '#ffe28a',
+            backgroundColor: '#102119aa',
+            padding: { x: 12, y: 8 }
+        }).setOrigin(0, 0.5).setScrollFactor(0).setDepth(5001);
 
         this.controlsHint = this.add.text(24, 736, [
             t('game.movePc'),
@@ -1065,6 +1213,7 @@ export class Game extends Phaser.Scene
         this.modeText.setPosition(hudCenterX, 20);
         this.hintCounter.setPosition(hudCenterX, 48);
         this.hintStatus.setPosition(hudCenterX, 88).setWordWrapWidth(hudWidth - 32);
+        this.livesText.setPosition(24, 136);
         this.controlsHint.setVisible(this.deviceMode === 'pc')
             .setPosition(24, height - 38);
         if (this.overlayBackdrop)
@@ -1081,6 +1230,7 @@ export class Game extends Phaser.Scene
             this.completionPanel.setPosition(centerX, height / 2);
             this.completionPanel.setScale(Math.min(1, width / 540, height / 180));
         }
+        this.waypointOverlay?.setPosition(centerX, height / 2);
         this.layoutMultiplayerChat(width, height);
         this.victoryPanel?.setPosition(centerX, height / 2);
 
@@ -1272,10 +1422,6 @@ export class Game extends Phaser.Scene
 
     refreshLocalizedUi ()
     {
-        for (const site of this.clueRoute)
-        {
-            site.riddle = t(site.riddleKey);
-        }
         this.modeText.setText(this.isMultiplayer
             ? t('game.modeMulti', { username: this.multiplayerUsername })
             : t('game.modeSingle'));
@@ -1520,14 +1666,17 @@ export class Game extends Phaser.Scene
                 this.revealHint(this.hintsFound);
                 this.hintStatus.setText(nextRiddle);
                 this.showMessage(t('game.newRiddle'), '#ffe28a');
+                this.showWaypoint(this.clueRoute[this.hintsFound].position);
             }
             else
             {
                 this.revealFinalTreasure();
                 this.hintStatus.setText(this.isMultiplayer ? t('game.finalRiddle') : this.clueRoute[this.hintsFound].riddle);
                 this.showMessage(t('game.finalRiddleRevealed'), '#ffe28a');
+                this.showWaypoint(this.finalTreasurePosition);
             }
 
+            playOptionalSound(this, 'clue_collect');
             return;
         }
 
@@ -1541,6 +1690,7 @@ export class Game extends Phaser.Scene
         this.player.setVelocity(0, 0);
         this.hintStatus.setText(t('game.treasureFound'));
         this.showMessage(t('game.youFoundTreasure'), '#ffe28a');
+        playOptionalSound(this, 'treasure_win');
 
         this.completionPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         this.completionPanel.add(this.add.rectangle(0, 0, 510, 150, 0x101b16, 0.94));
@@ -1558,6 +1708,103 @@ export class Game extends Phaser.Scene
         }).setOrigin(0.5));
         this.completionPanel.setScrollFactor(0).setDepth(6000);
         this.layoutUi(this.scale.width, this.scale.height);
+    }
+
+    showWaypoint (target: { x: number; y: number })
+    {
+        this.waypointOverlay?.destroy();
+        const width = 540;
+        const height = 430;
+        const mapWidth = 500;
+        const mapHeight = 375;
+        const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
+        container.add(this.add.rectangle(0, 0, width, height, 0x091914, 0.96)
+            .setStrokeStyle(3, 0xc5ad75));
+        container.add(this.add.text(0, -188, 'FULL-MAP WAYPOINT', {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '22px',
+            color: '#ffe28a',
+            align: 'center'
+        }).setOrigin(0.5));
+        container.add(this.add.image(0, 6, 'island-map').setDisplaySize(mapWidth, mapHeight));
+        const line = this.add.graphics();
+        const playerX = (this.player.x / this.mapWidth) * mapWidth - mapWidth / 2;
+        const playerY = (this.player.y / this.mapHeight) * mapHeight - mapHeight / 2;
+        const targetX = (target.x / this.mapWidth) * mapWidth - mapWidth / 2;
+        const targetY = (target.y / this.mapHeight) * mapHeight - mapHeight / 2;
+        line.lineStyle(5, 0xffdc78, 0.95);
+        line.lineBetween(playerX, playerY, targetX, targetY);
+        container.add(line);
+        const marker = this.add.triangle(
+            targetX, targetY,
+            0, -16, 14, 12, -14, 12,
+            0xffdc78
+        ).setOrigin(0.5).setRotation(Math.atan2(targetY - playerY, targetX - playerX) + Math.PI / 2);
+        container.add(marker);
+        container.add(this.add.circle(targetX, targetY, 23, 0xffdc78, 0.18)
+            .setStrokeStyle(3, 0xffdc78));
+        container.setScrollFactor(0).setDepth(6500);
+        this.waypointOverlay = container;
+        this.time.delayedCall(3200, () =>
+        {
+            if (this.waypointOverlay === container)
+            {
+                container.destroy();
+                this.waypointOverlay = undefined;
+            }
+        });
+    }
+
+    hitTrap (
+        _player: Phaser.Types.Physics.Arcade.GameObjectWithBody |
+            Phaser.Physics.Arcade.Body |
+            Phaser.Physics.Arcade.StaticBody |
+            Phaser.Tilemaps.Tile,
+        trap: Phaser.Types.Physics.Arcade.GameObjectWithBody |
+            Phaser.Physics.Arcade.Body |
+            Phaser.Physics.Arcade.StaticBody |
+            Phaser.Tilemaps.Tile
+    )
+    {
+        if (this.invulnerable || this.gameComplete || this.lives <= 0) return;
+
+        this.lives--;
+        this.invulnerable = true;
+        this.livesText.setText(`LIVES  ${'♥ '.repeat(this.lives).trim()}`);
+        this.player.setTint(0xff6b63);
+        this.tweens.add({
+            targets: this.player,
+            alpha: 0.35,
+            duration: 90,
+            yoyo: true,
+            repeat: 5,
+            onComplete: () =>
+            {
+                this.player.setAlpha(1).clearTint();
+                this.invulnerable = false;
+            }
+        });
+        this.cameras.main.shake(180, 0.012);
+        this.showMessage('TRAP! -1 LIFE', '#ff8b72');
+        playOptionalSound(this, 'trap_hit');
+
+        const trapSprite = trap as Phaser.Physics.Arcade.Sprite;
+        trapSprite.setTint(0xff826b);
+        this.time.delayedCall(500, () => trapSprite.clearTint());
+
+        if (this.lives <= 0)
+        {
+            this.triggerGameOver();
+        }
+    }
+
+    triggerGameOver ()
+    {
+        this.gameComplete = true;
+        this.player.setVelocity(0, 0);
+        playOptionalSound(this, 'game_over');
+        this.registry.set('gameOverReason', 'Game Over — Out of Lives!');
+        this.scene.start('GameOver');
     }
 
     showMessage (text: string, color: string)
@@ -1640,6 +1887,11 @@ export class Game extends Phaser.Scene
         }
 
         this.player.setVelocity(x, y);
+        if ((x !== 0 || y !== 0) && this.time.now - this.lastFootstepAt > 520)
+        {
+            this.lastFootstepAt = this.time.now;
+            playOptionalSound(this, 'footstep');
+        }
         if (this.isMultiplayer && this.multiplayerSocket?.readyState === WebSocket.OPEN &&
             this.time.now - this.lastPositionSentAt >= 50)
         {
@@ -1648,7 +1900,10 @@ export class Game extends Phaser.Scene
                 type: 'position',
                 x: this.player.x,
                 y: this.player.y,
-                hintsFound: this.hintsFound
+                hintsFound: this.hintsFound,
+                character: this.registry.get('explorerCharacter') === 'female'
+                    ? 'female'
+                    : 'male'
             }));
         }
     }
@@ -1729,8 +1984,9 @@ export class Game extends Phaser.Scene
                 let remote = this.remotePlayers.get(message.slot);
                 if (!remote)
                 {
-                    const sprite = this.add.circle(message.x, message.y, 13, 0xd9895b)
-                        .setStrokeStyle(3, 0xf4e9c7).setDepth(1000);
+                    const character = message.character === 'female' ? 'female' : 'male';
+                    const sprite = this.add.sprite(message.x, message.y, `explorer-${character}`)
+                        .setDisplaySize(68, 68).setDepth(1000);
                     const label = this.add.text(message.x, message.y - 27,
                         t('game.playerLabel', {
                             username: message.username,
@@ -1747,11 +2003,18 @@ export class Game extends Phaser.Scene
                         sprite,
                         label,
                         username: message.username,
-                        hintsFound: message.hintsFound || 0
+                        hintsFound: message.hintsFound || 0,
+                        character
                     };
                     this.remotePlayers.set(message.slot, remote);
                 }
                 remote.sprite.setPosition(message.x, message.y);
+                const character = message.character === 'female' ? 'female' : 'male';
+                if (remote.character !== character)
+                {
+                    remote.character = character;
+                    remote.sprite.setTexture(`explorer-${character}`);
+                }
                 remote.label.setPosition(message.x, message.y - 27);
                 remote.username = message.username;
                 remote.hintsFound = message.hintsFound || 0;
@@ -1803,6 +2066,7 @@ export class Game extends Phaser.Scene
         this.victoryUsername = username;
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
+        playOptionalSound(this, 'treasure_win');
         this.victoryPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         const panelWidth = Math.min(700, this.scale.width - 32);
         this.victoryPanel.add(this.add.rectangle(0, 0, panelWidth, 270, 0x101b16, 0.97)

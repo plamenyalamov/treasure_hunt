@@ -1,6 +1,7 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 import { localizeServerMessage, t } from '../i18n';
+import { playOptionalSound } from '../soundManager';
 
 type MatchInfo = {
     roomId: string;
@@ -103,6 +104,7 @@ export class Multiplayer extends Phaser.Scene
 
     joinQueue (username: string)
     {
+        playOptionalSound(this, 'click');
         if (!username)
         {
             this.errorText?.setText(t('multiplayer.enterUsername'));
@@ -118,7 +120,11 @@ export class Multiplayer extends Phaser.Scene
         this.socket = new WebSocket(endpoint);
         this.socket.addEventListener('open', () =>
         {
-            this.socket?.send(JSON.stringify({ type: 'join', username: this.username }));
+            this.socket?.send(JSON.stringify({
+                type: 'join',
+                username: this.username,
+                character: this.registry.get('explorerCharacter') === 'female' ? 'female' : 'male'
+            }));
         });
         this.messageHandler = event =>
         {
@@ -207,6 +213,7 @@ export class Multiplayer extends Phaser.Scene
     {
         const trimmed = text.trim();
         if (!trimmed || this.socket?.readyState !== WebSocket.OPEN) return;
+        playOptionalSound(this, 'click');
         this.socket.send(JSON.stringify({ type: 'chat', text: trimmed }));
     }
 

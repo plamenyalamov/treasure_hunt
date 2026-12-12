@@ -13,6 +13,13 @@ const config: Phaser.Types.Core.GameConfig = {
     type: AUTO,
     parent: 'game-container',
     backgroundColor: '#101b34',
+    pixelArt: false,
+    roundPixels: false,
+    render: {
+        antialias: true,
+        antialiasGL: true,
+        roundPixels: false
+    },
     scale: {
         mode: Scale.NONE,
         width: 1024,
