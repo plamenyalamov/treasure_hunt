@@ -12,7 +12,9 @@ export class MainMenu extends Scene
     title: GameObjects.Text;
     versionTag!: GameObjects.Text;
     menuButtons: GameObjects.Container[] = [];
-    characterCards: GameObjects.Container[] = [];
+    characterToggle?: HTMLButtonElement;
+    menuDom?: HTMLDivElement;
+    menuDomButtons: HTMLButtonElement[] = [];
     selectedCharacter: 'male' | 'female' = 'male';
     settingsModal?: SettingsModal;
     quitPanel?: GameObjects.Container;
@@ -24,10 +26,12 @@ export class MainMenu extends Scene
 
     create ()
     {
-        this.selectedCharacter = this.registry.get('explorerCharacter') === 'female'
-            ? 'female'
-            : 'male';
-        this.registry.set('explorerCharacter', this.selectedCharacter);
+        const registryCharacter = this.registry.get('explorerCharacter');
+        const storedCharacter = this.readStoredCharacter();
+        this.selectedCharacter = registryCharacter === 'male' || registryCharacter === 'female'
+            ? registryCharacter
+            : storedCharacter;
+        this.setCharacter(this.selectedCharacter);
         this.background = this.add.graphics().setDepth(-10);
         this.drawBackground(this.scale.width, this.scale.height);
 
@@ -46,11 +50,9 @@ export class MainMenu extends Scene
             this.createMenuButton(t('menu.settings'), () => this.openSettings()),
             this.createMenuButton(t('menu.quit'), () => this.quitGame())
         ];
-        this.characterCards = [
-            this.createCharacterCard('MALE EXPLORER', 'male'),
-            this.createCharacterCard('FEMALE EXPLORER', 'female')
-        ];
-        this.versionTag = this.add.text(0, 0, 'V 0.9', {
+        this.createDomMenuButtons();
+        this.createCharacterToggle();
+        this.versionTag = this.add.text(0, 0, 'V 0.9.1 beta', {
             fontFamily: 'Arial, sans-serif',
             fontSize: '14px',
             color: '#f4e9c7',
@@ -64,6 +66,8 @@ export class MainMenu extends Scene
             this.scale.off('resize', this.handleResize, this);
             this.input.keyboard?.off('keydown-ESC', this.handleEscape, this);
             this.settingsModal?.close();
+            this.characterToggle?.remove();
+            this.menuDom?.remove();
         });
 
         this.input.keyboard?.on('keydown-ESC', this.handleEscape, this);
@@ -116,14 +120,13 @@ export class MainMenu extends Scene
             button.setPosition(centerX, buttonStartY + index * buttonSpacing);
             button.setData('baseScale', scale);
             button.setScale(scale);
-        });
-        const compact = width < 1100;
-        this.characterCards.forEach((card, index) =>
-        {
-            const x = compact ? centerX + (index === 0 ? -70 : 70) : centerX + 315;
-            const y = compact ? height * 0.88 : height * 0.55;
-            card.setPosition(x, y).setScale(compact ? 0.62 : 0.88);
-            this.drawCharacterCard(card, card.getData('variant') === this.selectedCharacter);
+            button.setDepth(300);
+            button.setVisible(false);
+            button.setInteractive(
+                new Phaser.Geom.Rectangle(-195, -29, 390, 58),
+                Phaser.Geom.Rectangle.Contains
+            );
+            button.input!.cursor = 'pointer';
         });
         this.versionTag.setPosition(width - 18, height - 14)
             .setFontSize(Math.max(12, Math.min(15, width * 0.015)));
@@ -133,6 +136,44 @@ export class MainMenu extends Scene
             this.quitPanel.setPosition(centerX, height / 2);
             (this.quitPanel.getAt(0) as GameObjects.Rectangle).setSize(width, height);
         }
+    }
+
+    createDomMenuButtons ()
+        {
+            const panel = document.createElement('div');
+            panel.className = 'main-menu-actions';
+            const actions = [
+                () => this.startGame('single'),
+                () => this.startGame('multi'),
+                () => this.openSettings(),
+                () => this.quitGame()
+            ];
+            const labels = [
+                t('menu.singleplayer'),
+                t('menu.multiplayer'),
+                t('menu.settings'),
+                t('menu.quit')
+            ];
+            labels.forEach((label, index) =>
+            {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'main-menu-actions__button';
+                button.textContent = label;
+                button.addEventListener('pointerdown', event => event.stopPropagation());
+                button.addEventListener('pointerup', event => event.stopPropagation());
+                button.addEventListener('click', event =>
+                {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    playOptionalSound(this, 'click');
+                    actions[index]();
+                });
+                panel.append(button);
+                this.menuDomButtons.push(button);
+            });
+            document.body.append(panel);
+            this.menuDom = panel;
     }
 
     createMenuButton (label: string, action: () => void)
@@ -189,75 +230,83 @@ export class MainMenu extends Scene
             drawButton('active');
             this.tweens.killTweensOf(container);
             this.tweens.add({ targets: container, scale: container.getData('baseScale') * 0.97, duration: 65, ease: 'Sine.easeOut' });
-        });
-        container.on('pointerup', () =>
-        {
             playOptionalSound(this, 'click');
             action();
         });
         return container;
     }
 
-    createCharacterCard (label: string, variant: 'male' | 'female')
+    createCharacterToggle ()
     {
-        const container = this.add.container(0, 0);
-        const face = this.add.graphics();
-        const portrait = this.add.graphics();
-        const text = this.add.text(0, 51, label, {
-            fontFamily: 'Arial Black, sans-serif',
-            fontSize: '13px',
-            color: '#f4e9c7',
-            align: 'center'
-        }).setOrigin(0.5);
-        container.add([face, portrait, text]);
-        container.setData('variant', variant);
-        container.setData('face', face);
-        container.setData('portrait', portrait);
-        container.setSize(128, 150);
-        container.setInteractive(
-            new Phaser.Geom.Rectangle(-64, -75, 128, 150),
-            Phaser.Geom.Rectangle.Contains
-        );
-        container.input!.cursor = 'pointer';
-        container.on('pointerover', () => this.drawCharacterCard(container, true));
-        container.on('pointerout', () => this.drawCharacterCard(container, container.getData('variant') === this.selectedCharacter));
-        container.on('pointerup', () =>
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'character-toggle';
+        button.innerHTML =
+            '<span class="character-toggle__preview" aria-hidden="true"></span>' +
+            '<span class="character-toggle__copy">' +
+            '<strong class="character-toggle__label"></strong>' +
+            '<small>Tap to switch gender</small>' +
+            '</span>';
+        button.addEventListener('pointerdown', event => event.stopPropagation());
+        button.addEventListener('pointerup', event => event.stopPropagation());
+        button.addEventListener('click', event =>
         {
-            playOptionalSound(this, 'click');
-            this.selectedCharacter = variant;
-            this.registry.set('explorerCharacter', variant);
-            this.characterCards.forEach(card =>
-            {
-                this.drawCharacterCard(card, card.getData('variant') === variant);
-            });
+            event.preventDefault();
+            event.stopPropagation();
+            this.toggleCharacter();
         });
-        return container;
+        document.body.append(button);
+        this.characterToggle = button;
+        this.updateCharacterToggle();
     }
 
-    drawCharacterCard (container: GameObjects.Container, selected: boolean)
+    toggleCharacter ()
     {
-        const face = container.getData('face') as GameObjects.Graphics;
-        const portrait = container.getData('portrait') as GameObjects.Graphics;
-        const variant = container.getData('variant') as 'male' | 'female';
-        face.clear();
-        face.fillStyle(0x0d1b16, 0.72);
-        face.fillRoundedRect(-63, -74, 126, 148, 18);
-        face.lineStyle(selected ? 4 : 2, selected ? 0xffd678 : 0xc5ad75, 1);
-        face.strokeRoundedRect(-63, -74, 126, 148, 18);
-        portrait.clear();
-        portrait.fillStyle(variant === 'female' ? 0x9b4935 : 0x4b3527, 1);
-        portrait.fillCircle(0, -23, 23);
-        portrait.fillStyle(0xf1c58f, 1);
-        portrait.fillCircle(0, -18, 17);
-        portrait.fillStyle(0x5d422c, 1);
-        portrait.fillRect(-28, -45, 56, 10);
-        portrait.fillTriangle(-23, -42, 23, -42, 0, -67);
-        portrait.fillStyle(0x83c9d1, 1);
-        portrait.fillRoundedRect(-14, -22, 28, 8, 4);
-        portrait.fillStyle(variant === 'female' ? 0x8d4b3f : 0x4f6b46, 1);
-        portrait.fillRoundedRect(-28, 14, 56, 48, 12);
-        portrait.fillStyle(0xd8a85c, 1);
-        portrait.fillRect(-21, 19, 42, 7);
+        playOptionalSound(this, 'click');
+        this.setCharacter(this.selectedCharacter === 'male' ? 'female' : 'male');
+        this.updateCharacterToggle();
+    }
+
+    setCharacter (character: 'male' | 'female')
+    {
+        this.selectedCharacter = character;
+        this.registry.set('explorerCharacter', character);
+        try
+        {
+            window.localStorage.setItem('explorerCharacter', character);
+        }
+        catch
+        {
+            // The registry still preserves the selection for this session.
+        }
+    }
+
+    readStoredCharacter (): 'male' | 'female'
+    {
+        try
+        {
+            return window.localStorage.getItem('explorerCharacter') === 'female'
+                ? 'female'
+                : 'male';
+        }
+        catch
+        {
+            return 'male';
+        }
+    }
+
+    updateCharacterToggle ()
+    {
+        if (!this.characterToggle) return;
+        const label = this.characterToggle.querySelector('.character-toggle__label');
+        const preview = this.characterToggle.querySelector('.character-toggle__preview');
+        const isFemale = this.selectedCharacter === 'female';
+        if (label) label.textContent = isFemale ? 'FEMALE EXPLORER' : 'MALE EXPLORER';
+        if (preview) preview.textContent = isFemale ? '♀' : '♂';
+        this.characterToggle.dataset.character = this.selectedCharacter;
+        this.characterToggle.setAttribute('aria-pressed', isFemale ? 'true' : 'false');
+        this.characterToggle.setAttribute('aria-label',
+            `Explorer gender: ${isFemale ? 'Female' : 'Male'}. Tap to switch.`);
     }
 
     startGame (mode: 'single' | 'multi')
@@ -292,6 +341,10 @@ export class MainMenu extends Scene
         this.menuButtons.forEach((button, index) =>
         {
             (button.getAt(2) as GameObjects.Text).setText(t(keys[index]));
+        });
+        this.menuDomButtons.forEach((button, index) =>
+        {
+            button.textContent = t(keys[index]);
         });
     }
 

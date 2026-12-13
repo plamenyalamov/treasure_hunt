@@ -141,6 +141,10 @@ export class Game extends Phaser.Scene
     lives = 5;
     invulnerable = false;
     waypointOverlay?: Phaser.GameObjects.Container;
+    mapOverlay?: Phaser.GameObjects.Container;
+    mapCloseButton?: HTMLButtonElement;
+    mapOverlayOpen = false;
+    playerFacing = 0;
     lastFootstepAt = 0;
 
     constructor ()
@@ -219,7 +223,8 @@ export class Game extends Phaser.Scene
         this.createDeviceControls();
         this.gameHud = createGameHudControls(
             () => this.openLeaveConfirmation(),
-            () => this.openGameSettings()
+            () => this.openGameSettings(),
+            () => this.openMapOverlay(true)
         );
         this.layoutUi(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
@@ -231,7 +236,9 @@ export class Game extends Phaser.Scene
             this.input.off('pointerup', this.handleTouchPointerUp, this);
             this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
             this.input.keyboard!.off('keydown', this.handleChatHotkey, this);
+            this.input.keyboard!.off('keydown', this.handleMapHotkey, this);
             this.input.keyboard!.off('keydown-ESC', this.handleGameEscape, this);
+            window.removeEventListener('keydown', this.handleEscapeKey);
             this.settingsModal?.close();
             this.leaveModal?.close();
             this.gameHud?.destroy();
@@ -243,6 +250,7 @@ export class Game extends Phaser.Scene
                 document.removeEventListener('pointerdown', this.chatOutsidePointerHandler);
             }
             this.networkChatInput?.destroy();
+            this.mapCloseButton?.remove();
             this.registry.set('multiplayerSocket', null);
         });
 
@@ -272,7 +280,9 @@ export class Game extends Phaser.Scene
 
         this.input.keyboard!.on('keydown', this.handleStartKey, this);
         this.input.keyboard!.on('keydown', this.handleChatHotkey, this);
+        this.input.keyboard!.on('keydown', this.handleMapHotkey, this);
         this.input.keyboard!.on('keydown-ESC', this.handleGameEscape, this);
+        window.addEventListener('keydown', this.handleEscapeKey);
 
         EventBus.emit('current-scene-ready', this);
     }
@@ -1231,6 +1241,14 @@ export class Game extends Phaser.Scene
             this.completionPanel.setScale(Math.min(1, width / 540, height / 180));
         }
         this.waypointOverlay?.setPosition(centerX, height / 2);
+        if (this.mapOverlay)
+        {
+            const fullMap = this.mapOverlay.getData('fullMap') === true;
+            const widthLimit = fullMap ? 900 : 660;
+            const heightLimit = fullMap ? 700 : 560;
+            this.mapOverlay.setPosition(centerX, height / 2)
+                .setScale(Math.min(1, width / widthLimit, height / heightLimit));
+        }
         this.layoutMultiplayerChat(width, height);
         this.victoryPanel?.setPosition(centerX, height / 2);
 
@@ -1288,6 +1306,11 @@ export class Game extends Phaser.Scene
 
     handleGameEscape ()
     {
+        if (this.mapOverlayOpen)
+        {
+            this.closeMapOverlay();
+            return;
+        }
         if (this.settingsModal)
         {
             this.settingsModal.close();
@@ -1305,6 +1328,107 @@ export class Game extends Phaser.Scene
         }
 
         this.openLeaveConfirmation();
+    }
+
+    handleEscapeKey = (event: KeyboardEvent) =>
+    {
+        if (event.code === 'Escape')
+        {
+            event.preventDefault();
+            this.handleGameEscape();
+        };
+    }
+
+    handleMapHotkey (event: KeyboardEvent)
+    {
+        if (event.code !== 'KeyM' || this.gameModalOpen || this.isChatInputFocused())
+        {
+            return;
+        }
+        event.preventDefault();
+        this.toggleMapOverlay();
+    }
+
+    toggleMapOverlay ()
+    {
+        if (this.mapOverlayOpen)
+        {
+            this.closeMapOverlay();
+            return;
+        }
+        this.openMapOverlay(false);
+    }
+
+    openMapOverlay (fullMap: boolean)
+    {
+        if (!this.gameStarted || this.gameModalOpen || this.mapOverlayOpen)
+        {
+            return;
+        }
+
+        const width = fullMap ? 860 : 620;
+        const height = fullMap ? 650 : 500;
+        const mapDisplayWidth = fullMap ? 760 : 540;
+        const mapDisplayHeight = mapDisplayWidth * this.mapHeight / this.mapWidth;
+        const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
+        container.add(this.add.rectangle(0, 0, width, height, 0x071812, 0.97)
+            .setStrokeStyle(4, 0xc5ad75));
+        container.add(this.add.text(0, -height / 2 + 33,
+            fullMap ? 'FULL MAP - PLAYER LOCATION' : 'MAP OVERVIEW', {
+                fontFamily: 'Arial Black, sans-serif',
+                fontSize: fullMap ? '24px' : '21px',
+                color: '#ffe28a',
+                align: 'center'
+            }).setOrigin(0.5));
+        container.add(this.add.image(0, 10, 'island-map')
+            .setDisplaySize(mapDisplayWidth, mapDisplayHeight)
+            .setAlpha(0.92));
+
+        const playerX = (this.player.x / this.mapWidth) * mapDisplayWidth - mapDisplayWidth / 2;
+        const playerY = (this.player.y / this.mapHeight) * mapDisplayHeight - mapDisplayHeight / 2 + 10;
+        const marker = this.add.triangle(
+            playerX, playerY, 0, -18, 14, 13, -14, 13, 0xffe28a
+        ).setOrigin(0.5).setRotation(this.playerFacing);
+        container.add(this.add.circle(playerX, playerY, 25, 0xffe28a, 0.18)
+            .setStrokeStyle(3, 0xffe28a));
+        container.add(marker);
+
+        container.setData('fullMap', fullMap);
+        container.setScrollFactor(0).setDepth(6800);
+        this.mapOverlay = container;
+        this.mapOverlayOpen = true;
+        this.player.setVelocity(0, 0);
+        this.createMapCloseButton();
+        this.layoutUi(this.scale.width, this.scale.height);
+    }
+
+    createMapCloseButton ()
+    {
+        this.mapCloseButton?.remove();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'map-close-button';
+        button.textContent = 'CLOSE MAP';
+        button.addEventListener('pointerdown', event => event.stopPropagation());
+        button.addEventListener('pointerup', event => event.stopPropagation());
+        button.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeMapOverlay();
+        });
+        document.body.append(button);
+        this.mapCloseButton = button;
+    }
+
+    closeMapOverlay ()
+    {
+        this.mapOverlay?.destroy();
+        this.mapOverlay = undefined;
+        this.mapOverlayOpen = false;
+        this.mapCloseButton?.remove();
+        this.mapCloseButton = undefined;
+        this.game.canvas.focus();
     }
 
     isChatInputFocused ()
@@ -1841,7 +1965,7 @@ export class Game extends Phaser.Scene
             this.player.setVelocity(0, 0);
             return;
         }
-        if (this.gameModalOpen)
+        if (this.gameModalOpen || this.mapOverlayOpen)
         {
             this.player.setVelocity(0, 0);
             return;
@@ -1886,6 +2010,10 @@ export class Game extends Phaser.Scene
             }
         }
 
+        if (x !== 0 || y !== 0)
+        {
+            this.playerFacing = Math.atan2(y, x) + Math.PI / 2;
+        }
         this.player.setVelocity(x, y);
         if ((x !== 0 || y !== 0) && this.time.now - this.lastFootstepAt > 520)
         {
