@@ -31,7 +31,7 @@ This template has been updated for:
 
 ## Multiplayer
 
-Multiplayer matches use a WebSocket server and start when five players have joined a queue. In one terminal run `npm run multiplayer-server`; in another run `npm run dev-nolog`. Open the game in five browser tabs or on five devices, select **Multiplayer**, enter a username, and join the queue. The server listens on port `8081` by default; set `MULTIPLAYER_PORT` to change it. For a separately hosted server, set the Vite environment variable `VITE_MULTIPLAYER_URL` to its `ws://` or `wss://` URL before building.
+Multiplayer matches use a standalone WebSocket server and start when five players have joined a queue. Install the server dependencies with `npm --prefix server install`, then run `npm run multiplayer-server`; in another terminal run `npm run dev-nolog`. Open the game in five browser tabs or on five devices, select **Multiplayer**, enter a username, and join the queue. The server listens on port `8081` by default; set `MULTIPLAYER_PORT` to change it. For a separately hosted server, deploy the `server` directory on its own and set the Vite environment variable `VITE_MULTIPLAYER_URL` to its `ws://` or `wss://` URL before building.
 
 ## Writing Code
 
