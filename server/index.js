@@ -1,10 +1,79 @@
 const { WebSocketServer } = require('ws');
 const { randomInt, randomUUID } = require('node:crypto');
+const { createServer } = require('node:http');
 
 const PORT = Number(process.env.MULTIPLAYER_PORT || 8081);
+const DEFAULT_ORIGINS = [
+    'https://treasurehunt-bg.eu',
+    'http://localhost:8080',
+    'http://127.0.0.1:8080',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173'
+];
+const ALLOWED_ORIGINS = new Set(
+    (process.env.CORS_ORIGINS
+        ? process.env.CORS_ORIGINS.split(',')
+        : DEFAULT_ORIGINS
+    ).map(origin => origin.trim()).filter(Boolean)
+);
 const ROOM_SIZE = 5;
 const MAX_CHAT_LENGTH = 300;
-const wss = new WebSocketServer({ port: PORT, maxPayload: 4096 });
+const httpServer = createServer((request, response) =>
+{
+    applyCors(request, response);
+
+    if (request.method === 'OPTIONS')
+    {
+        response.writeHead(204);
+        response.end();
+        return;
+    }
+
+    if (request.method === 'GET' && request.url === '/health')
+    {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok' }));
+        return;
+    }
+
+    response.writeHead(404, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'Not found' }));
+});
+const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+
+function applyCors (request, response)
+{
+    const origin = request.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin))
+    {
+        response.setHeader('Access-Control-Allow-Origin', origin);
+        response.setHeader('Vary', 'Origin');
+    }
+    response.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    response.setHeader('Access-Control-Max-Age', '86400');
+}
+
+httpServer.on('upgrade', (request, socket, head) =>
+{
+    const origin = request.headers.origin;
+    if (origin && !ALLOWED_ORIGINS.has(origin))
+    {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+    }
+
+    wss.handleUpgrade(request, socket, head, websocket =>
+    {
+        wss.emit('connection', websocket, request);
+    });
+});
+
+httpServer.listen(PORT, () =>
+{
+    console.log(`Treasure Hunt multiplayer server listening on ws://localhost:${PORT}`);
+});
 
 let waitingRoom = createRoom();
 
@@ -157,4 +226,3 @@ wss.on('connection', socket => {
     socket.on('error', () => removePlayer(player));
 });
 
-console.log(`Treasure Hunt multiplayer server listening on ws://localhost:${PORT}`);
