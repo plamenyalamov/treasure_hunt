@@ -4,6 +4,7 @@ const { createServer } = require('node:http');
 
 const PORT = Number(process.env.MULTIPLAYER_PORT || 8081);
 const DEFAULT_ORIGINS = [
+    'https://www.treasurehunt-bg.eu',
     'https://treasurehunt-bg.eu',
     'http://localhost:8080',
     'http://127.0.0.1:8080',
