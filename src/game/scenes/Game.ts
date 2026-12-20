@@ -3,6 +3,8 @@ import * as Phaser from 'phaser';
 import { localizeServerMessage, t } from '../i18n';
 import { createGameHudControls, GameHudControls } from '../gameHud';
 import { playOptionalSound } from '../soundManager';
+import { applyTheme, getTheme } from '../theme';
+import { detectDeviceMode } from '../deviceMode';
 import {
     createLeaveConfirmationModal,
     createSettingsModal,
@@ -142,8 +144,10 @@ export class Game extends Phaser.Scene
     lastPositionSentAt = 0;
     victoryUsername?: string;
     victoryPanel?: Phaser.GameObjects.Container;
+    victoryModal?: HTMLDivElement;
     lives = 5;
     difficulty: 'easy' | 'normal' | 'hard' = 'normal';
+    christmasMode = false;
     invulnerable = false;
     waypointOverlay?: Phaser.GameObjects.Container;
     mapOverlay?: Phaser.GameObjects.Container;
@@ -165,6 +169,8 @@ export class Game extends Phaser.Scene
 
     create ()
     {
+        applyTheme(getTheme());
+        this.christmasMode = getTheme() === 'christmas';
         this.isMultiplayer = this.registry.get('gameMode') === 'multi';
         this.multiplayerMatch = this.isMultiplayer
             ? this.registry.get('multiplayerMatch') as MultiplayerMatch
@@ -220,7 +226,9 @@ export class Game extends Phaser.Scene
         this.remotePlayers.clear();
         this.networkChat = [];
         this.victoryPanel = undefined;
-        this.deviceMode = this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc';
+        this.deviceMode = detectDeviceMode();
+        this.registry.set('deviceMode', this.deviceMode);
+        this.registry.set('isMobileMode', this.deviceMode === 'mobile');
         this.gameStarted = false;
         this.gameComplete = false;
         this.camera = this.cameras.main;
@@ -245,7 +253,9 @@ export class Game extends Phaser.Scene
         this.createTraps();
         this.createPlayer();
         this.createHud();
-        playOptionalSound(this, this.difficulty === 'hard' ? 'hard_ambient' : 'bg_jungle', true);
+        playOptionalSound(this, this.christmasMode
+            ? 'xmas_ambient'
+            : this.difficulty === 'hard' ? 'hard_ambient' : 'bg_jungle', true);
         if (this.difficulty === 'hard') playOptionalSound(this, 'hard_enter');
         if (this.isMultiplayer)
         {
@@ -258,6 +268,7 @@ export class Game extends Phaser.Scene
             this.createStartOverlay();
         }
         this.createDeviceControls();
+        this.applyStartOverlayMode();
         this.gameHud = createGameHudControls(
             () => this.openLeaveConfirmation(),
             () => this.openGameSettings(),
@@ -277,6 +288,7 @@ export class Game extends Phaser.Scene
             this.input.keyboard!.off('keydown', this.handleMapHotkey, this);
             this.input.keyboard!.off('keydown', this.handleClueHotkey, this);
             window.removeEventListener('keydown', this.handleEscapeKey);
+            window.removeEventListener('orientationchange', this.handleWindowOrientation);
             this.settingsModal?.close();
             this.leaveModal?.close();
             this.gameHud?.destroy();
@@ -291,6 +303,7 @@ export class Game extends Phaser.Scene
             this.mapCloseButton?.remove();
             this.clueCloseButton?.remove();
             this.gameOverOverlay?.remove();
+            this.victoryModal?.remove();
             this.registry.set('multiplayerSocket', null);
         });
 
@@ -323,6 +336,7 @@ export class Game extends Phaser.Scene
         this.input.keyboard!.on('keydown', this.handleMapHotkey, this);
         this.input.keyboard!.on('keydown', this.handleClueHotkey, this);
         window.addEventListener('keydown', this.handleEscapeKey);
+        window.addEventListener('orientationchange', this.handleWindowOrientation);
 
         EventBus.emit('current-scene-ready', this);
     }
@@ -331,6 +345,17 @@ export class Game extends Phaser.Scene
     {
         this.createExplorerTexture('explorer-male', 'male');
         this.createExplorerTexture('explorer-female', 'female');
+        if (this.christmasMode)
+        {
+            this.createChristmasTextures();
+            return;
+        }
+        ['treasure', 'final-treasure', 'tree', 'rock', 'crashed-plane',
+            'port', 'village-house', 'spike-trap', 'blade-trap', 'vine-trap'
+        ].forEach(key =>
+        {
+            if (this.textures.exists(key)) this.textures.remove(key);
+        });
         this.createTrapTexture('spike-trap', 'spike');
         this.createTrapTexture('blade-trap', 'blade');
         this.createTrapTexture('vine-trap', 'vine');
@@ -457,6 +482,163 @@ export class Game extends Phaser.Scene
         });
     }
 
+    createChristmasTextures ()
+    {
+        ['treasure', 'final-treasure', 'tree', 'rock', 'crashed-plane',
+            'port', 'village-house', 'spike-trap', 'blade-trap', 'vine-trap'
+        ].forEach(key =>
+        {
+            if (this.textures.exists(key)) this.textures.remove(key);
+        });
+
+        const clue = this.add.graphics();
+        clue.fillStyle(0xf7f1df);
+        clue.fillRect(4, 7, 24, 18);
+        clue.fillStyle(0xb72f37);
+        clue.fillTriangle(4, 7, 16, 16, 28, 7);
+        clue.fillStyle(0xe3b55c);
+        clue.fillCircle(16, 16, 3);
+        clue.generateTexture('treasure', 32, 32);
+        clue.destroy();
+
+        const gift = this.add.graphics();
+        gift.fillStyle(0xb72f37);
+        gift.fillRect(4, 18, 56, 42);
+        gift.fillStyle(0xe3b55c);
+        gift.fillRect(27, 18, 10, 42);
+        gift.fillRect(4, 31, 56, 9);
+        gift.fillStyle(0xf8f5ed);
+        gift.fillCircle(32, 14, 8);
+        gift.fillCircle(21, 17, 7);
+        gift.fillCircle(43, 17, 7);
+        gift.generateTexture('final-treasure', 64, 64);
+        gift.destroy();
+
+        const pine = this.add.graphics();
+        pine.fillStyle(0x5a3b26);
+        pine.fillRect(24, 38, 8, 18);
+        pine.fillStyle(0x1f6546);
+        pine.fillTriangle(28, 2, 10, 34, 46, 34);
+        pine.fillTriangle(28, 15, 6, 48, 50, 48);
+        pine.fillStyle(0xeaf6f7);
+        pine.fillTriangle(28, 2, 20, 14, 36, 14);
+        pine.fillTriangle(28, 15, 14, 34, 42, 34);
+        pine.fillStyle(0xe3b55c);
+        pine.fillCircle(20, 30, 2);
+        pine.fillCircle(36, 34, 2);
+        pine.fillStyle(0xb72f37);
+        pine.fillCircle(28, 39, 2);
+        pine.generateTexture('tree', 56, 56);
+        pine.destroy();
+
+        const present = this.add.graphics();
+        present.fillStyle(0xb72f37);
+        present.fillRect(8, 16, 32, 28);
+        present.fillStyle(0xe3b55c);
+        present.fillRect(21, 16, 6, 28);
+        present.fillRect(8, 25, 32, 6);
+        present.fillStyle(0xf8f5ed);
+        present.fillCircle(24, 14, 5);
+        present.fillCircle(17, 16, 4);
+        present.fillCircle(31, 16, 4);
+        present.generateTexture('rock', 48, 48);
+        present.destroy();
+
+        const sleigh = this.add.graphics();
+        sleigh.fillStyle(0xb72f37);
+        sleigh.fillRoundedRect(16, 42, 84, 38, 12);
+        sleigh.fillStyle(0xe3b55c);
+        sleigh.fillRect(28, 49, 60, 8);
+        sleigh.fillStyle(0x2f8c55);
+        sleigh.fillRect(34, 35, 18, 15);
+        sleigh.fillStyle(0xe3b55c);
+        sleigh.fillRect(41, 35, 4, 15);
+        sleigh.fillStyle(0xb72f37);
+        sleigh.fillRect(58, 32, 22, 18);
+        sleigh.fillStyle(0xf8f5ed);
+        sleigh.fillRect(67, 32, 4, 18);
+        sleigh.fillStyle(0xf8f5ed);
+        sleigh.fillCircle(28, 34, 12);
+        sleigh.fillCircle(72, 34, 12);
+        sleigh.fillStyle(0x8b5a3c);
+        sleigh.fillRect(10, 85, 96, 5);
+        sleigh.fillRect(10, 85, 5, 18);
+        sleigh.fillRect(101, 85, 5, 18);
+        sleigh.fillStyle(0x8b5a3c);
+        sleigh.fillCircle(96, 28, 9);
+        sleigh.fillRect(91, 35, 10, 32);
+        sleigh.fillRect(91, 64, 4, 18);
+        sleigh.fillRect(101, 64, 4, 18);
+        sleigh.fillStyle(0xe3b55c);
+        sleigh.fillTriangle(88, 18, 82, 8, 91, 20);
+        sleigh.fillTriangle(104, 18, 110, 8, 101, 20);
+        sleigh.generateTexture('crashed-plane', 120, 120);
+        sleigh.destroy();
+
+        const port = this.add.graphics();
+        port.fillStyle(0x4d6f7d);
+        port.fillRect(14, 32, 100, 82);
+        port.fillStyle(0xeaf6f7);
+        port.fillRect(24, 20, 80, 94);
+        port.fillStyle(0x8b5a3c);
+        port.fillRect(43, 46, 42, 68);
+        port.fillStyle(0xe3b55c);
+        port.fillTriangle(18, 26, 64, 2, 110, 26);
+        port.generateTexture('port', 128, 120);
+        port.destroy();
+
+        const house = this.add.graphics();
+        house.fillStyle(0x8b5a3c);
+        house.fillRect(19, 12, 26, 45);
+        house.fillStyle(0xeaf6f7);
+        house.fillRect(12, 7, 40, 10);
+        house.fillRect(12, 54, 40, 8);
+        house.fillStyle(0xb72f37);
+        house.fillCircle(17, 18, 12);
+        house.fillCircle(46, 42, 14);
+        house.generateTexture('village-house', 64, 64);
+        house.destroy();
+
+        this.createChristmasTrapTexture('spike-trap', 'icicle');
+        this.createChristmasTrapTexture('blade-trap', 'nutcracker');
+        this.createChristmasTrapTexture('vine-trap', 'gift');
+    }
+
+    createChristmasTrapTexture (key: string, kind: 'icicle' | 'nutcracker' | 'gift')
+    {
+        const trap = this.add.graphics();
+        trap.fillStyle(0x8fbccc, 0.86);
+        trap.fillEllipse(48, 58, 82, 34);
+        if (kind === 'icicle')
+        {
+            trap.fillStyle(0xeaf6f7);
+            for (let i = 0; i < 5; i++)
+            {
+                trap.fillTriangle(14 + i * 17, 66, 22 + i * 17, 12, 30 + i * 17, 66);
+            }
+        }
+        else if (kind === 'nutcracker')
+        {
+            trap.fillStyle(0xb72f37);
+            trap.fillRoundedRect(24, 18, 48, 64, 12);
+            trap.fillStyle(0xe3b55c);
+            trap.fillRect(39, 30, 18, 6);
+            trap.fillStyle(0xf8f5ed);
+            trap.fillCircle(38, 46, 4);
+            trap.fillCircle(58, 46, 4);
+        }
+        else
+        {
+            trap.fillStyle(0xb72f37);
+            trap.fillRect(18, 28, 60, 48);
+            trap.fillStyle(0xe3b55c);
+            trap.fillRect(43, 28, 10, 48);
+            trap.fillRect(18, 47, 60, 9);
+        }
+        trap.generateTexture(key, 96, 96);
+        trap.destroy();
+    }
+
     createExplorerTexture (key: string, variant: 'male' | 'female')
     {
         if (this.textures.exists(key)) return;
@@ -557,14 +739,18 @@ export class Game extends Phaser.Scene
         this.featurePositions = [];
 
         const map = this.make.graphics({ x: 0, y: 0 });
-        map.fillStyle(this.isMultiplayer ? 0x31553a : 0x31593b);
+        map.fillStyle(this.christmasMode
+            ? 0xe3edf0
+            : this.isMultiplayer ? 0x31553a : 0x31593b);
         map.fillRect(0, 0, this.mapWidth, this.mapHeight);
 
         for (let y = 0; y < this.mapHeight; y += 64)
         {
             for (let x = 0; x < this.mapWidth; x += 64)
             {
-                const shade = this.isMultiplayer
+                const shade = this.christmasMode
+                    ? (Math.random() < 0.5 ? 0xf2f7f7 : 0xe3edf0)
+                    : this.isMultiplayer
                     ? (Math.random() < 0.5 ? 0x3d6842 : 0x2f5038)
                     : (Math.random() < 0.5 ? 0x456f46 : 0x345d3b);
                 map.fillStyle(shade);
@@ -572,7 +758,8 @@ export class Game extends Phaser.Scene
 
                 if (Math.random() < 0.34)
                 {
-                    map.fillStyle(0x86a05e, 0.36);
+                    map.fillStyle(this.christmasMode ? 0xffffff : 0x86a05e,
+                        this.christmasMode ? 0.72 : 0.36);
                     map.fillCircle(x + Math.random() * 64, y + Math.random() * 64, 2 + Math.random() * 3);
                 }
 
@@ -580,14 +767,17 @@ export class Game extends Phaser.Scene
                 {
                     for (let x = 80; x < this.mapWidth; x += 520)
                     {
-                        map.fillStyle(0x7d806d, 0.8);
+                        map.fillStyle(this.christmasMode ? 0x8fbccc : 0x7d806d,
+                            this.christmasMode ? 0.42 : 0.8);
                         map.fillRect(x, y, 54, 88);
-                        map.fillStyle(0x626756, 0.9);
+                        map.fillStyle(this.christmasMode ? 0xeaf6f7 : 0x626756,
+                            this.christmasMode ? 0.62 : 0.9);
                         map.fillRect(x - 8, y - 10, 70, 16);
                         map.lineStyle(3, 0x4d5848, 0.65);
                         map.lineBetween(x + 12, y + 18, x + 42, y + 18);
                         map.lineBetween(x + 12, y + 50, x + 42, y + 50);
-                        map.fillStyle(0x4f7f47, 0.82);
+                        map.fillStyle(this.christmasMode ? 0x65a685 : 0x4f7f47,
+                            this.christmasMode ? 0.54 : 0.82);
                         map.fillCircle(x + 8, y + 4, 19);
                         map.fillCircle(x + 52, y + 82, 24);
                     }
@@ -614,9 +804,13 @@ export class Game extends Phaser.Scene
             {
                 riverPoints.push({ x, y: this.riverCenterY(x) });
             }
-            this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, this.isMultiplayer ? 0x9b8058 : 0x89734f);
-            this.drawRiverStroke(map, riverPoints, this.riverWidth, this.isMultiplayer ? 0x2b7278 : 0x34757a);
-            this.drawRiverStroke(map, riverPoints, 14, this.isMultiplayer ? 0x91c1a8 : 0x78aaa3, 0.65);
+            this.drawRiverStroke(map, riverPoints, this.riverWidth + 100,
+                this.christmasMode ? 0xc8dce5 : this.isMultiplayer ? 0x9b8058 : 0x89734f);
+            this.drawRiverStroke(map, riverPoints, this.riverWidth,
+                this.christmasMode ? 0xb6dce8 : this.isMultiplayer ? 0x2b7278 : 0x34757a);
+            this.drawRiverStroke(map, riverPoints, 14,
+                this.christmasMode ? 0xf4fbfc : this.isMultiplayer ? 0x91c1a8 : 0x78aaa3,
+                this.christmasMode ? 0.82 : 0.65);
 
             this.bridges = [this.mapWidth * 0.31, this.mapWidth * 0.69].map((x) => ({
                 x,
@@ -1317,7 +1511,68 @@ export class Game extends Phaser.Scene
 
     handleResize (gameSize: Phaser.Structs.Size)
     {
+        this.applyDetectedDeviceMode();
         this.layoutUi(gameSize.width, gameSize.height);
+    }
+
+    handleWindowOrientation = () =>
+    {
+        this.applyDetectedDeviceMode();
+        this.layoutUi(this.scale.width, this.scale.height);
+    };
+
+    applyDetectedDeviceMode ()
+    {
+        const nextMode = detectDeviceMode();
+        if (nextMode === this.deviceMode) return;
+
+        this.deviceMode = nextMode;
+        this.registry.set('deviceMode', nextMode);
+        this.registry.set('isMobileMode', nextMode === 'mobile');
+        this.input.off('pointerdown', this.handleTouchPointerDown, this);
+        this.input.off('pointermove', this.handleTouchPointerMove, this);
+        this.input.off('pointerup', this.handleTouchPointerUp, this);
+        this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
+        this.joystickBase?.destroy();
+        this.joystickThumb?.destroy();
+        this.actionButton?.destroy();
+        this.portraitOverlay?.destroy();
+        this.joystickBase = undefined;
+        this.joystickThumb = undefined;
+        this.actionButton = undefined;
+        this.portraitOverlay = undefined;
+        this.portraitBackdrop = undefined;
+        this.portraitFrame = undefined;
+        this.portraitPrompt = undefined;
+        this.createDeviceControls();
+        this.applyStartOverlayMode();
+        if (nextMode === 'mobile')
+        {
+            this.input.on('pointerdown', this.handleTouchPointerDown, this);
+            this.input.on('pointermove', this.handleTouchPointerMove, this);
+            this.input.on('pointerup', this.handleTouchPointerUp, this);
+            this.input.on('pointerupoutside', this.handleTouchPointerUp, this);
+        }
+        this.layoutUi(this.scale.width, this.scale.height);
+    }
+
+    applyStartOverlayMode ()
+    {
+        if (!this.startOverlay) return;
+        this.startOverlay.off('pointerup', this.dismissStartOverlay, this);
+        if (this.deviceMode === 'mobile')
+        {
+            this.startOverlay.setSize(700, 420).setInteractive(
+                new Phaser.Geom.Rectangle(-350, -210, 700, 420),
+                Phaser.Geom.Rectangle.Contains
+            );
+            this.startOverlay.input!.cursor = 'pointer';
+            this.startOverlay.on('pointerup', this.dismissStartOverlay, this);
+        }
+        else
+        {
+            this.startOverlay.removeInteractive();
+        }
     }
 
     layoutUi (width: number, height: number)
@@ -1345,6 +1600,10 @@ export class Game extends Phaser.Scene
         {
             this.completionPanel.setPosition(centerX, height / 2);
             this.completionPanel.setScale(Math.min(1, width / 540, height / 180));
+        }
+        if (this.victoryModal)
+        {
+            this.refreshVictoryModal();
         }
         this.waypointOverlay?.setPosition(centerX, height / 2);
         if (this.mapOverlay)
@@ -1863,6 +2122,7 @@ export class Game extends Phaser.Scene
         const tapLabel = this.actionButton?.getAt(3);
         if (tapLabel instanceof Phaser.GameObjects.Text) tapLabel.setText(t('game.tap'));
         this.portraitPrompt?.setText(t('game.portrait'));
+        this.refreshVictoryModal();
 
         if (this.completionPanel)
         {
@@ -2070,26 +2330,104 @@ export class Game extends Phaser.Scene
 
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
+        this.nearbyCollectible = undefined;
+        this.interactionPrompt.setVisible(false);
         this.hintStatus.setText(t('game.treasureFound'));
         this.showMessage(t('game.youFoundTreasure'), '#ffe28a');
-        playOptionalSound(this, 'victory');
+        playOptionalSound(this, this.christmasMode ? 'xmas_gift_open' : 'victory');
 
-        this.completionPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
-        this.completionPanel.add(this.add.rectangle(0, 0, 510, 150, 0x101b16, 0.94));
-        this.completionPanel.add(this.add.text(0, -19, t('game.islandComplete'), {
-            fontFamily: 'Arial Black, sans-serif',
-            fontSize: '38px',
-            color: '#ffe28a',
-            align: 'center'
-        }).setOrigin(0.5));
-        this.completionPanel.add(this.add.text(0, 36, t('game.youFoundTreasure'), {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '18px',
-            color: '#d5ddcb',
-            align: 'center'
-        }).setOrigin(0.5));
-        this.completionPanel.setScrollFactor(0).setDepth(6000);
-        this.layoutUi(this.scale.width, this.scale.height);
+        this.createVictoryModal();
+    }
+
+    createVictoryModal ()
+    {
+        this.victoryModal?.remove();
+        document.querySelectorAll<HTMLElement>('.victory-modal').forEach(element => element.remove());
+        const overlay = document.createElement('div');
+        overlay.id = 'victory-overlay';
+        overlay.className = 'victory-modal';
+        overlay.innerHTML =
+            '<section id="victory-card" class="victory-modal__card" role="dialog" aria-modal="true">' +
+            '<p id="victory-eyebrow" class="victory-modal__eyebrow"></p>' +
+            '<h2 id="victory-title" class="victory-modal__title"></h2>' +
+            '<p id="victory-subtitle" class="victory-modal__subtitle"></p>' +
+            '<div class="victory-modal__actions">' +
+            '<button id="victory-play-again" type="button" class="victory-modal__button victory-modal__button--primary" data-action="replay"></button>' +
+            '<button id="victory-main-menu" type="button" class="victory-modal__button victory-modal__button--secondary" data-action="menu"></button>' +
+            '</div></section>';
+        overlay.addEventListener('pointerdown', event => event.stopPropagation());
+        overlay.querySelector<HTMLButtonElement>('[data-action="replay"]')!.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            playOptionalSound(this, 'ui_click');
+            this.scene.restart();
+        });
+        overlay.querySelector<HTMLButtonElement>('[data-action="menu"]')!.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            playOptionalSound(this, 'ui_click');
+            this.registry.set('gameMode', null);
+            this.scene.start('MainMenu');
+        });
+        document.body.append(overlay);
+        this.victoryModal = overlay;
+        this.populateVictoryModal(overlay);
+    }
+
+    localizedText (key: Parameters<typeof t>[0], fallback: string)
+    {
+        return t(key) || fallback;
+    }
+
+    refreshVictoryModal ()
+    {
+        if (!this.victoryModal) return;
+        this.populateVictoryModal(this.victoryModal);
+    }
+
+    populateVictoryModal (overlay: HTMLElement)
+    {
+        const eyebrow = overlay.querySelector<HTMLElement>('#victory-eyebrow');
+        const title = overlay.querySelector<HTMLElement>('#victory-title');
+        const subtitle = overlay.querySelector<HTMLElement>('#victory-subtitle');
+        const replay = overlay.querySelector<HTMLButtonElement>('#victory-play-again');
+        const menu = overlay.querySelector<HTMLButtonElement>('#victory-main-menu');
+        if (eyebrow) eyebrow.textContent = this.localizedText('game.victoryEyebrow', 'VICTORY');
+        if (title) title.textContent = this.localizedText(
+            'victory.title',
+            'Great job! Well done! YOU HAVE COMPLETED THE TREASURE HUNT'
+        );
+        if (subtitle) subtitle.textContent = this.localizedText(
+            'victory.subtitle',
+            'You found the treasure!'
+        );
+        if (replay)
+        {
+            replay.textContent = this.localizedText('victory.playAgain', 'Play Again');
+            replay.setAttribute('aria-label', replay.textContent);
+        }
+        if (menu)
+        {
+            menu.textContent = this.localizedText('victory.mainMenu', 'Main Menu');
+            menu.setAttribute('aria-label', menu.textContent);
+        }
+        overlay.style.display = 'grid';
+        overlay.style.visibility = 'visible';
+        overlay.style.opacity = '1';
+        overlay.querySelectorAll<HTMLElement>(
+            '#victory-eyebrow, #victory-title, #victory-subtitle, #victory-play-again, #victory-main-menu'
+        ).forEach(element =>
+        {
+            element.style.visibility = 'visible';
+            element.style.opacity = '1';
+            element.style.height = 'auto';
+            element.style.fontSize = '';
+            element.style.color = element instanceof HTMLButtonElement
+                ? element.id === 'victory-play-again' ? '#111' : '#fff'
+                : element.id === 'victory-title' ? '#ffe28a' : '#f4e9c7';
+        });
     }
 
     showWaypoint (target: { x: number; y: number })
@@ -2484,7 +2822,7 @@ export class Game extends Phaser.Scene
         this.victoryUsername = username;
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
-        playOptionalSound(this, 'victory');
+        playOptionalSound(this, this.christmasMode ? 'xmas_gift_open' : 'victory');
         this.victoryPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         const panelWidth = Math.min(700, this.scale.width - 32);
         this.victoryPanel.add(this.add.rectangle(0, 0, panelWidth, 270, 0x101b16, 0.97)

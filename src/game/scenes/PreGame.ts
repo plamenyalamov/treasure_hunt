@@ -2,6 +2,7 @@ import { Scene } from 'phaser';
 
 import { t } from '../i18n';
 import { playOptionalSound } from '../soundManager';
+import { applyTheme, createChristmasSky, getTheme } from '../theme';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -18,6 +19,7 @@ export class PreGame extends Scene
 
     create ()
     {
+        applyTheme(getTheme());
         const registryCharacter = this.registry.get('explorerCharacter');
         this.selectedCharacter = registryCharacter === 'female'
             ? 'female'
@@ -26,9 +28,18 @@ export class PreGame extends Scene
 
         const panel = document.createElement('section');
         panel.className = 'pre-game';
+        panel.dataset.theme = getTheme();
         panel.setAttribute('aria-labelledby', 'pre-game-title');
         panel.innerHTML =
-            '<div class="pre-game__backdrop"></div>' +
+            '<div class="pre-game__backdrop">' +
+            '<svg class="pre-game__winter" viewBox="0 0 1400 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+            '<g><path d="M0 900 0 760 90 530 180 760 180 900Z"/>' +
+            '<path d="M80 900 80 730 175 480 270 730 270 900Z"/>' +
+            '<path d="M1400 900 1400 760 1310 530 1220 760 1220 900Z"/>' +
+            '<path d="M1320 900 1320 730 1225 480 1130 730 1130 900Z"/></g>' +
+            '<g><path d="M520 900 520 780 700 520 880 780 880 900Z"/>' +
+            '<path d="M630 900 630 830 700 710 770 830 770 900Z"/></g>' +
+            '</svg></div>' +
             '<div class="pre-game__shell">' +
             '<header class="pre-game__header">' +
             '<p class="pre-game__eyebrow"></p>' +
@@ -106,6 +117,7 @@ export class PreGame extends Scene
         });
 
         document.body.append(panel);
+        createChristmasSky(panel);
         this.panel = panel;
         this.refreshLabels();
         this.selectDifficulty(this.selectedDifficulty);

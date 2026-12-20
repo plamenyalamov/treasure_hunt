@@ -14,3 +14,5 @@ missing files, so it can run before the audio is supplied.
 - `hard_enter.mp3` - Hard mode selection/start sting
 - `hard_trap_hit.mp3` - Hard mode trap damage
 - `hard_ambient.mp3` - looping Hard mode ambience
+- `xmas_ambient.mp3` - looping Christmas mode ambience
+- `xmas_gift_open.mp3` - Christmas final gift / treasure reveal

@@ -91,7 +91,9 @@ export class Preloader extends Scene
             'bg_jungle',
             'hard_enter',
             'hard_trap_hit',
-            'hard_ambient'
+            'hard_ambient',
+            'xmas_ambient',
+            'xmas_gift_open'
         ];
 
         const available: string[] = [];
@@ -117,7 +119,7 @@ export class Preloader extends Scene
 
         if (available.length === 0)
         {
-            this.scene.start('DeviceSelection');
+            this.scene.start('MainMenu');
             return;
         }
 
@@ -126,7 +128,7 @@ export class Preloader extends Scene
             // TODO: Place <filename>.mp3 in assets/sounds/.
             this.load.audio(key, `sounds/${key}.mp3`);
         });
-        this.load.once('complete', () => this.scene.start('DeviceSelection'));
+        this.load.once('complete', () => this.scene.start('MainMenu'));
         this.load.start();
     }
 }

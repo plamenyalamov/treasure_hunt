@@ -5,6 +5,7 @@ import { EventBus } from '../EventBus';
 import { t } from '../i18n';
 import { createSettingsModal, SettingsModal } from '../settingsModal';
 import { playOptionalSound } from '../soundManager';
+import { applyTheme, createChristmasSky, getTheme, setTheme, Theme } from '../theme';
 
 export class MainMenu extends Scene
 {
@@ -14,6 +15,8 @@ export class MainMenu extends Scene
     menuButtons: GameObjects.Container[] = [];
     menuDom?: HTMLDivElement;
     versionDom?: HTMLDivElement;
+    themeToggle?: HTMLButtonElement;
+    snowDom?: HTMLDivElement;
     menuDomButtons: HTMLButtonElement[] = [];
     settingsModal?: SettingsModal;
     quitPanel?: GameObjects.Container;
@@ -25,6 +28,7 @@ export class MainMenu extends Scene
 
     create ()
     {
+        applyTheme(getTheme());
         this.background = this.add.graphics().setDepth(-10);
         this.backgroundFar = this.add.graphics().setDepth(-9);
         this.backgroundNear = this.add.graphics().setDepth(-8);
@@ -37,6 +41,8 @@ export class MainMenu extends Scene
             this.createMenuButton(t('menu.quit'), () => this.quitGame())
         ];
         this.createDomMenuButtons();
+        this.createSnowOverlay();
+        this.createThemeToggle();
         this.layoutMenu(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
@@ -46,6 +52,8 @@ export class MainMenu extends Scene
             this.settingsModal?.close();
             this.menuDom?.remove();
             this.versionDom?.remove();
+            this.themeToggle?.remove();
+            this.snowDom?.remove();
         });
 
         this.input.keyboard?.on('keydown-ESC', this.handleEscape, this);
@@ -58,10 +66,63 @@ export class MainMenu extends Scene
         this.background.clear();
         this.backgroundFar.clear();
         this.backgroundNear.clear();
-        this.background.fillGradientStyle(0x07152f, 0x101b34, 0x59351d, 0x9a6228, 1);
+        if (getTheme() === 'christmas')
+        {
+            this.background.fillGradientStyle(0x173b64, 0x315c7c, 0x8c6e67, 0xd9b886, 1);
+        }
+        else
+        {
+            this.background.fillGradientStyle(0x07152f, 0x101b34, 0x59351d, 0x9a6228, 1);
+        }
         this.background.fillRect(0, 0, width, height);
-        this.drawDistantRuins(width, height);
-        this.drawJungleSilhouettes(width, height);
+        if (getTheme() === 'christmas')
+        {
+            this.drawChristmasBackground(width, height);
+        }
+        else
+        {
+            this.drawDistantRuins(width, height);
+            this.drawJungleSilhouettes(width, height);
+        }
+    }
+
+    drawChristmasBackground (width: number, height: number)
+    {
+        const far = this.backgroundFar;
+        const near = this.backgroundNear;
+        far.fillStyle(0x16304a, 0.72);
+        far.fillRect(0, height * 0.78, width, height * 0.22);
+        far.fillStyle(0x10243a, 0.82);
+        for (let i = 0; i < 9; i++)
+        {
+            const x = (i + 0.5) * width / 9;
+            const baseY = height * (0.86 + (i % 3) * 0.025);
+            const treeHeight = Math.min(220, height * 0.27);
+            far.fillTriangle(x, baseY - treeHeight, x - treeHeight * 0.28, baseY,
+                x + treeHeight * 0.28, baseY);
+            far.fillTriangle(x, baseY - treeHeight * 0.72,
+                x - treeHeight * 0.38, baseY - treeHeight * 0.14,
+                x + treeHeight * 0.38, baseY - treeHeight * 0.14);
+        }
+        near.fillStyle(0xeaf6f7, 0.78);
+        near.fillRect(0, height * 0.91, width, height * 0.09);
+        near.fillStyle(0x5e8091, 0.38);
+        for (let i = 0; i < 90; i++)
+        {
+            const x = (i * 97 + 31) % width;
+            const y = (i * 53 + 17) % height;
+            const radius = 1 + (i % 3);
+            near.fillCircle(x, y, radius);
+        }
+        near.fillStyle(0x0a1926, 0.74);
+        const cabinX = width * 0.5;
+        const cabinY = height * 0.82;
+        near.fillRect(cabinX - 55, cabinY - 32, 110, 74);
+        near.fillTriangle(cabinX - 76, cabinY - 30, cabinX, cabinY - 82,
+            cabinX + 76, cabinY - 30);
+        near.fillStyle(0xf2c978, 0.72);
+        near.fillRect(cabinX - 34, cabinY - 12, 22, 26);
+        near.fillRect(cabinX + 12, cabinY - 12, 22, 26);
     }
 
     drawDistantRuins (width: number, height: number)
@@ -183,7 +244,13 @@ export class MainMenu extends Scene
         panel.className = 'main-menu-actions';
         const title = document.createElement('h1');
         title.className = 'main-menu-actions__title';
-        title.textContent = 'TREASURE HUNT';
+        title.innerHTML =
+            'TREASURE HUN<span class="santa-t">T' +
+            '<svg class="santa-hat" viewBox="0 0 88 58" aria-hidden="true" focusable="false">' +
+            '<path class="santa-hat__red" d="M8 43C14 18 32 6 60 9c9 1 16 7 20 15-20-8-41-5-72 19Z"/>' +
+            '<path class="santa-hat__trim" d="M5 43c18-10 48-14 75-16l3 12C55 38 30 43 8 53Z"/>' +
+            '<circle class="santa-hat__pom" cx="78" cy="14" r="8"/>' +
+            '</svg></span>';
         const actions = document.createElement('div');
         actions.className = 'main-menu-actions__buttons';
         const handlers = [
@@ -231,9 +298,50 @@ export class MainMenu extends Scene
 
         const version = document.createElement('div');
         version.className = 'main-menu-version';
-        version.textContent = 'V 0.9.4 beta';
+        version.textContent = 'V 0.9.5 beta (Christmas update🎄🎁🎅)';
         document.body.append(version);
         this.versionDom = version;
+    }
+
+    createThemeToggle ()
+    {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'theme-toggle';
+        button.addEventListener('pointerdown', event => event.stopPropagation());
+        button.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            const nextTheme: Theme = getTheme() === 'christmas' ? 'jungle' : 'christmas';
+            setTheme(nextTheme);
+            playOptionalSound(this, 'ui_click');
+            this.refreshThemeToggle();
+            this.drawBackground(this.scale.width, this.scale.height);
+        });
+        document.body.append(button);
+        this.themeToggle = button;
+        this.refreshThemeToggle();
+    }
+
+    createSnowOverlay ()
+    {
+        this.snowDom = createChristmasSky(document.body, true);
+    }
+
+    refreshThemeToggle ()
+    {
+        if (!this.themeToggle) return;
+        const christmas = getTheme() === 'christmas';
+        this.themeToggle.classList.toggle('theme-toggle--christmas', christmas);
+        this.snowDom?.classList.toggle('main-menu-snow--visible', christmas);
+        this.themeToggle.setAttribute('aria-pressed', String(christmas));
+        this.themeToggle.setAttribute('aria-label',
+            `${t('theme.toggle')}: ${christmas ? t('theme.christmas') : t('theme.jungle')}`);
+        this.themeToggle.innerHTML =
+            '<span class="theme-toggle__icon" aria-hidden="true">❄<i></i></span>' +
+            `<span class="theme-toggle__label">${christmas ? t('theme.christmas') : t('theme.jungle')}</span>` +
+            '<span class="theme-toggle__track"><i></i></span>';
     }
 
     createMenuButton (label: string, action: () => void)
@@ -334,6 +442,7 @@ export class MainMenu extends Scene
             const label = button.querySelector('.main-menu-actions__label');
             if (label) label.textContent = t(keys[index]);
         });
+        this.refreshThemeToggle();
     }
 
     handleEscape ()

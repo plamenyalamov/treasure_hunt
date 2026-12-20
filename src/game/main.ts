@@ -1,12 +1,12 @@
 import { Boot } from './scenes/Boot';
 import { GameOver } from './scenes/GameOver';
 import { Game as MainGame } from './scenes/Game';
-import { DeviceSelection } from './scenes/DeviceSelection';
 import { MainMenu } from './scenes/MainMenu';
 import { AUTO, Game, Scale } from 'phaser';
 import { Preloader } from './scenes/Preloader';
 import { Multiplayer } from './scenes/Multiplayer';
 import { PreGame } from './scenes/PreGame';
+import { setDetectedDeviceMode } from './deviceMode';
 
 //  Find out more information about the Game Config at:
 //  https://docs.phaser.io/api-documentation/typedef/types-core#gameconfig
@@ -39,7 +39,6 @@ const config: Phaser.Types.Core.GameConfig = {
     scene: [
         Boot,
         Preloader,
-        DeviceSelection,
         MainMenu,
         PreGame,
         Multiplayer,
@@ -56,6 +55,7 @@ const StartGame = (parent: string) => {
         const width = Math.max(1, window.innerWidth);
         const height = Math.max(1, window.innerHeight);
 
+        setDetectedDeviceMode(game.registry);
         game.scale.resize(width, height);
         game.scene.getScenes<Phaser.Scene[]>(true).forEach(scene =>
         {
@@ -64,12 +64,14 @@ const StartGame = (parent: string) => {
     };
 
     window.addEventListener('resize', resizeGame);
+    window.addEventListener('orientationchange', resizeGame);
     document.addEventListener('fullscreenchange', resizeGame);
     resizeGame();
 
     game.events.once('destroy', () =>
     {
         window.removeEventListener('resize', resizeGame);
+        window.removeEventListener('orientationchange', resizeGame);
         document.removeEventListener('fullscreenchange', resizeGame);
     });
 

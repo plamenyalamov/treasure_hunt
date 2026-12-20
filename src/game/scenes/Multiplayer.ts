@@ -2,6 +2,7 @@ import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 import { localizeServerMessage, t } from '../i18n';
 import { playOptionalSound } from '../soundManager';
+import { applyTheme, createChristmasSky, getTheme } from '../theme';
 
 type MatchInfo = {
     roomId: string;
@@ -45,6 +46,7 @@ export class Multiplayer extends Phaser.Scene
 
     create ()
     {
+        applyTheme(getTheme());
         const registryCharacter = this.registry.get('explorerCharacter');
         this.selectedCharacter = registryCharacter === 'male' || registryCharacter === 'female'
             ? registryCharacter
@@ -71,6 +73,7 @@ export class Multiplayer extends Phaser.Scene
     {
         const panel = document.createElement('section');
         panel.className = 'multiplayer-lobby';
+        panel.dataset.theme = getTheme();
         panel.setAttribute('aria-labelledby', 'multiplayer-title');
         panel.innerHTML =
             '<div class="multiplayer-lobby__backdrop" aria-hidden="true">' +
@@ -125,6 +128,7 @@ export class Multiplayer extends Phaser.Scene
 
         panel.addEventListener('pointerdown', event => event.stopPropagation());
         document.body.append(panel);
+        createChristmasSky(panel);
         this.panel = panel;
         this.setupForm = panel.querySelector('.multiplayer-lobby__form')!;
         this.chatSection = panel.querySelector('.multiplayer-lobby__chat')!;
