@@ -13,6 +13,10 @@ import {
 type ClueSite = {
     position: { x: number; y: number };
     riddle: string;
+    riddleKey?: 'game.clueRiver' | 'game.clueTracks' | 'game.cluePlane' |
+        'game.clueBrokenBridge' | 'game.clueTwinBridge' | 'game.clueVillage' |
+        'game.hardClue' | 'game.additionalClue';
+    riddleIndex?: number;
 };
 
 type MultiplayerMatch = {
@@ -139,11 +143,18 @@ export class Game extends Phaser.Scene
     victoryUsername?: string;
     victoryPanel?: Phaser.GameObjects.Container;
     lives = 5;
+    difficulty: 'easy' | 'normal' | 'hard' = 'normal';
     invulnerable = false;
     waypointOverlay?: Phaser.GameObjects.Container;
     mapOverlay?: Phaser.GameObjects.Container;
     mapCloseButton?: HTMLButtonElement;
     mapOverlayOpen = false;
+    clueOverlay?: Phaser.GameObjects.Container;
+    clueCloseButton?: HTMLButtonElement;
+    clueOverlayOpen = false;
+    clueOverlayTitle?: Phaser.GameObjects.Text;
+    clueOverlayText?: Phaser.GameObjects.Text;
+    gameOverOverlay?: HTMLDivElement;
     playerFacing = 0;
     lastFootstepAt = 0;
 
@@ -173,13 +184,38 @@ export class Game extends Phaser.Scene
         }
         else
         {
-            this.mapWidth = 3072;
-            this.mapHeight = 2304;
-            this.riverWidth = 190;
+            this.difficulty = this.registry.get('difficulty') === 'easy' ||
+                this.registry.get('difficulty') === 'hard'
+                ? this.registry.get('difficulty')
+                : 'normal';
+            if (this.difficulty === 'easy')
+            {
+                this.mapWidth = 3072;
+                this.mapHeight = 2304;
+                this.riverWidth = 190;
+                this.totalHints = 4;
+                this.lives = 5;
+            }
+            else if (this.difficulty === 'hard')
+            {
+                this.mapWidth = 4608;
+                this.mapHeight = 3456;
+                this.riverWidth = 0;
+                this.totalHints = 12;
+                this.lives = 2;
+            }
+            else
+            {
+                this.mapWidth = 3456;
+                this.mapHeight = 2592;
+                this.riverWidth = 190;
+                this.totalHints = 7;
+                this.lives = 3;
+            }
             this.playerStart = { x: 480, y: 1900 };
         }
         this.hintsFound = 0;
-        this.lives = 5;
+        if (this.isMultiplayer) this.lives = 5;
         this.invulnerable = false;
         this.remotePlayers.clear();
         this.networkChat = [];
@@ -209,7 +245,8 @@ export class Game extends Phaser.Scene
         this.createTraps();
         this.createPlayer();
         this.createHud();
-        playOptionalSound(this, 'bg_jungle', true);
+        playOptionalSound(this, this.difficulty === 'hard' ? 'hard_ambient' : 'bg_jungle', true);
+        if (this.difficulty === 'hard') playOptionalSound(this, 'hard_enter');
         if (this.isMultiplayer)
         {
             this.gameStarted = true;
@@ -224,7 +261,8 @@ export class Game extends Phaser.Scene
         this.gameHud = createGameHudControls(
             () => this.openLeaveConfirmation(),
             () => this.openGameSettings(),
-            () => this.openMapOverlay(true)
+            () => this.openMapOverlay(true),
+            () => this.toggleClueOverlay()
         );
         this.layoutUi(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
@@ -237,7 +275,7 @@ export class Game extends Phaser.Scene
             this.input.off('pointerupoutside', this.handleTouchPointerUp, this);
             this.input.keyboard!.off('keydown', this.handleChatHotkey, this);
             this.input.keyboard!.off('keydown', this.handleMapHotkey, this);
-            this.input.keyboard!.off('keydown-ESC', this.handleGameEscape, this);
+            this.input.keyboard!.off('keydown', this.handleClueHotkey, this);
             window.removeEventListener('keydown', this.handleEscapeKey);
             this.settingsModal?.close();
             this.leaveModal?.close();
@@ -251,6 +289,8 @@ export class Game extends Phaser.Scene
             }
             this.networkChatInput?.destroy();
             this.mapCloseButton?.remove();
+            this.clueCloseButton?.remove();
+            this.gameOverOverlay?.remove();
             this.registry.set('multiplayerSocket', null);
         });
 
@@ -281,7 +321,7 @@ export class Game extends Phaser.Scene
         this.input.keyboard!.on('keydown', this.handleStartKey, this);
         this.input.keyboard!.on('keydown', this.handleChatHotkey, this);
         this.input.keyboard!.on('keydown', this.handleMapHotkey, this);
-        this.input.keyboard!.on('keydown-ESC', this.handleGameEscape, this);
+        this.input.keyboard!.on('keydown', this.handleClueHotkey, this);
         window.addEventListener('keydown', this.handleEscapeKey);
 
         EventBus.emit('current-scene-ready', this);
@@ -557,20 +597,33 @@ export class Game extends Phaser.Scene
 
         this.drawRailroad(map);
 
-        const riverPoints = [];
-        for (let x = 0; x <= this.mapWidth; x += 48)
+        if (this.difficulty === 'hard')
         {
-            riverPoints.push({ x, y: this.riverCenterY(x) });
+            map.fillStyle(0x77684b, 0.8);
+            map.fillRect(this.mapWidth * 0.19, 0, 90, this.mapHeight);
+            map.fillRect(this.mapWidth * 0.73, 0, 120, this.mapHeight);
+            map.fillStyle(0x9b8058, 0.55);
+            map.fillRect(this.mapWidth * 0.19 + 18, 0, 54, this.mapHeight);
+            map.fillRect(this.mapWidth * 0.73 + 22, 0, 76, this.mapHeight);
+            this.bridges = [];
         }
-        this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, this.isMultiplayer ? 0x9b8058 : 0x89734f);
-        this.drawRiverStroke(map, riverPoints, this.riverWidth, this.isMultiplayer ? 0x2b7278 : 0x34757a);
-        this.drawRiverStroke(map, riverPoints, 14, this.isMultiplayer ? 0x91c1a8 : 0x78aaa3, 0.65);
+        else
+        {
+            const riverPoints = [];
+            for (let x = 0; x <= this.mapWidth; x += 48)
+            {
+                riverPoints.push({ x, y: this.riverCenterY(x) });
+            }
+            this.drawRiverStroke(map, riverPoints, this.riverWidth + 100, this.isMultiplayer ? 0x9b8058 : 0x89734f);
+            this.drawRiverStroke(map, riverPoints, this.riverWidth, this.isMultiplayer ? 0x2b7278 : 0x34757a);
+            this.drawRiverStroke(map, riverPoints, 14, this.isMultiplayer ? 0x91c1a8 : 0x78aaa3, 0.65);
 
-        this.bridges = [this.mapWidth * 0.31, this.mapWidth * 0.69].map((x) => ({
-            x,
-            y: this.riverCenterY(x)
-        }));
-        this.drawBridges(map);
+            this.bridges = [this.mapWidth * 0.31, this.mapWidth * 0.69].map((x) => ({
+                x,
+                y: this.riverCenterY(x)
+            }));
+            this.drawBridges(map);
+        }
 
         if (this.textures.exists('island-map'))
         {
@@ -670,7 +723,8 @@ export class Game extends Phaser.Scene
                 x: 90 + Math.random() * (this.mapWidth - 180),
                 y: 90 + Math.random() * (this.mapHeight - 180)
             };
-            if (Math.abs(position.y - this.riverCenterY(position.x)) > this.riverWidth / 2 + 70)
+            if (this.difficulty === 'hard' ||
+                Math.abs(position.y - this.riverCenterY(position.x)) > this.riverWidth / 2 + 70)
             {
                 return position;
             }
@@ -681,6 +735,7 @@ export class Game extends Phaser.Scene
 
     randomPortPosition ()
     {
+        if (this.difficulty === 'hard') return this.randomLandPosition();
         for (let attempt = 0; attempt < 200; attempt++)
         {
             const x = this.mapWidth * (0.08 + Math.random() * 0.84);
@@ -770,7 +825,7 @@ export class Game extends Phaser.Scene
             this.featurePositions.push({ ...position, radius: isRock ? 32 : 40 });
         }
 
-        for (let x = 20; x < this.mapWidth; x += 42)
+        for (let x = 20; x < this.mapWidth && this.difficulty !== 'hard'; x += 42)
         {
             if (this.bridges.some(bridge => Math.abs(bridge.x - x) < 48)) continue;
             const blocker = this.obstacles.create(x, this.riverCenterY(x), 'rock') as Phaser.Physics.Arcade.Sprite;
@@ -815,36 +870,91 @@ export class Game extends Phaser.Scene
 
     createClueSites (): ClueSite[]
     {
+        if (this.difficulty === 'hard')
+        {
+            const sites: ClueSite[] = [];
+            for (let index = 0; index < 13; index++)
+            {
+                let position = this.randomLandPosition();
+                for (let attempt = 0; attempt < 100 && (
+                    this.isNearFeature(position.x, position.y, 120) ||
+                    sites.some(site =>
+                        Phaser.Math.Distance.Between(position.x, position.y, site.position.x, site.position.y) < 220
+                    )
+                ); attempt++)
+                {
+                    position = this.randomLandPosition();
+                }
+                sites.push({
+                    position,
+                    riddle: t('game.hardClue', { index: index + 1 }),
+                    riddleKey: 'game.hardClue',
+                    riddleIndex: index + 1
+                });
+            }
+            return sites;
+        }
+
         const riverPosition = this.randomRiverBankPosition();
         const railroadPosition = this.randomRailroadPosition();
         const planePosition = this.findPlaneCluePosition();
 
-        return [
+        const sites: ClueSite[] = [
             {
                 position: riverPosition,
-                riddle: 'Beside the sunlit riverbank, where vines curtain the old stone, seek the first carved clue.'
+                riddle: 'Beside the sunlit riverbank, where vines curtain the old stone, seek the first carved clue.',
+                riddleKey: 'game.clueRiver'
             },
             {
                 position: railroadPosition,
-                riddle: 'Follow the abandoned rails beneath the jungle canopy; a clue waits near the sleepers.'
+                riddle: 'Follow the abandoned rails beneath the jungle canopy; a clue waits near the sleepers.',
+                riddleKey: 'game.clueTracks'
             },
             {
                 position: planePosition,
-                riddle: 'Search the shadow of the fallen iron bird, swallowed by moss and ancient roots.'
+                riddle: 'Search the shadow of the fallen iron bird, swallowed by moss and ancient roots.',
+                riddleKey: 'game.cluePlane'
             },
             {
                 position: { x: this.bridges[0].x, y: this.bridges[0].y },
-                riddle: 'At the crumbling crossing, where the rail has broken, a marker lies among the planks.'
+                riddle: 'At the crumbling crossing, where the rail has broken, a marker lies among the planks.',
+                riddleKey: 'game.clueBrokenBridge'
             },
             {
                 position: { x: this.bridges[1].x, y: this.bridges[1].y },
-                riddle: 'Cross the twin-railed span and search the stone beyond the overgrown path.'
+                riddle: 'Cross the twin-railed span and search the stone beyond the overgrown path.',
+                riddleKey: 'game.clueTwinBridge'
             },
             {
                 position: { ...this.villagePosition },
-                riddle: 'Three ruined roofs gather around a silent square; search the heart of the abandoned village.'
+                riddle: 'Three ruined roofs gather around a silent square; search the heart of the abandoned village.',
+                riddleKey: 'game.clueVillage'
             }
         ];
+        const extraCount = this.difficulty === 'normal' ? 2 : 0;
+        for (let index = 0; index < extraCount; index++)
+        {
+            let position = this.randomLandPosition();
+            for (let attempt = 0; attempt < 100 && this.isNearFeature(position.x, position.y, 120); attempt++)
+            {
+                position = this.randomLandPosition();
+            }
+            sites.push({
+                position,
+                riddle: t('game.additionalClue', { index: index + 1 }),
+                riddleKey: 'game.additionalClue',
+                riddleIndex: index + 1
+            });
+        }
+        return sites;
+    }
+
+    getClueText (site: ClueSite)
+    {
+        if (!site.riddleKey) return site.riddle;
+        return site.riddleIndex
+            ? t(site.riddleKey, { index: site.riddleIndex })
+            : t(site.riddleKey);
     }
 
     randomRiverBankPosition ()
@@ -873,7 +983,8 @@ export class Game extends Phaser.Scene
         {
             const y = 100 + Math.random() * (this.mapHeight - 200);
             const position = { x: this.railroadCenterX(y) + 60, y };
-            if (Math.abs(y - this.riverCenterY(position.x)) < this.riverWidth / 2 + 75) continue;
+            if (this.difficulty !== 'hard' &&
+                Math.abs(y - this.riverCenterY(position.x)) < this.riverWidth / 2 + 75) continue;
             if (!this.isNearFeature(position.x, position.y, 35)) return position;
         }
 
@@ -941,7 +1052,8 @@ export class Game extends Phaser.Scene
         this.traps = this.physics.add.staticGroup();
         const kinds = ['spike', 'blade', 'vine'] as const;
         let created = 0;
-        for (let attempt = 0; attempt < 350 && created < 24; attempt++)
+        const trapCount = this.difficulty === 'hard' ? 48 : this.difficulty === 'easy' ? 12 : 24;
+        for (let attempt = 0; attempt < 650 && created < trapCount; attempt++)
         {
             const position = this.randomLandPosition();
             if (this.isNearFeature(position.x, position.y, 105)) continue;
@@ -1010,11 +1122,6 @@ export class Game extends Phaser.Scene
         const mode = this.isMultiplayer
             ? t('game.modeMulti', { username: this.multiplayerUsername })
             : t('game.modeSingle');
-        this.hudBackground = this.add.rectangle(512, 70, 720, 132, 0x102119, 0.9)
-            .setOrigin(0.5)
-            .setScrollFactor(0)
-            .setDepth(5000);
-
         this.modeText = this.add.text(512, 20, mode, {
             fontFamily: 'Arial, sans-serif',
             fontSize: '13px',
@@ -1030,15 +1137,15 @@ export class Game extends Phaser.Scene
             align: 'center'
         }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
 
-        this.hintStatus = this.add.text(512, 88, this.clueRoute[0].riddle, {
+        this.hintStatus = this.add.text(512, 88, this.getClueText(this.clueRoute[0]), {
             fontFamily: 'Arial, sans-serif',
             fontSize: '12px',
             color: '#edf1df',
             align: 'center',
             wordWrap: { width: 680 }
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001);
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(5001).setVisible(false);
 
-        this.livesText = this.add.text(24, 136, 'LIVES  ♥ ♥ ♥ ♥ ♥', {
+        this.livesText = this.add.text(24, 136, `${t('game.lives')}  ${'♥ '.repeat(this.lives).trim()}`, {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '18px',
             color: '#ffe28a',
@@ -1105,7 +1212,7 @@ export class Game extends Phaser.Scene
                 letterSpacing: 3,
                 align: 'center'
             }).setOrigin(0.5),
-            this.add.text(0, 57, this.clueRoute[0].riddle, {
+            this.add.text(0, 57, this.getClueText(this.clueRoute[0]), {
                 fontFamily: 'Arial, sans-serif',
                 fontSize: '18px',
                 color: '#f1ead5',
@@ -1219,7 +1326,6 @@ export class Game extends Phaser.Scene
         const hudInset = width < 560 ? 112 : 0;
         const hudCenterX = centerX + hudInset / 2;
         const hudWidth = Math.max(160, Math.min(720, width - 24 - hudInset));
-        this.hudBackground.setPosition(hudCenterX, 70).setSize(hudWidth, 132);
         this.modeText.setPosition(hudCenterX, 20);
         this.hintCounter.setPosition(hudCenterX, 48);
         this.hintStatus.setPosition(hudCenterX, 88).setWordWrapWidth(hudWidth - 32);
@@ -1248,6 +1354,11 @@ export class Game extends Phaser.Scene
             const heightLimit = fullMap ? 700 : 560;
             this.mapOverlay.setPosition(centerX, height / 2)
                 .setScale(Math.min(1, width / widthLimit, height / heightLimit));
+        }
+        if (this.clueOverlay)
+        {
+            this.clueOverlay.setPosition(centerX, height / 2)
+                .setScale(Math.min(1, width / 900, height / 690));
         }
         this.layoutMultiplayerChat(width, height);
         this.victoryPanel?.setPosition(centerX, height / 2);
@@ -1306,6 +1417,11 @@ export class Game extends Phaser.Scene
 
     handleGameEscape ()
     {
+        if (this.clueOverlayOpen)
+        {
+            this.closeClueOverlay();
+            return;
+        }
         if (this.mapOverlayOpen)
         {
             this.closeMapOverlay();
@@ -1356,7 +1472,8 @@ export class Game extends Phaser.Scene
             this.closeMapOverlay();
             return;
         }
-        this.openMapOverlay(false);
+        this.closeClueOverlay();
+        this.openMapOverlay(true);
     }
 
     openMapOverlay (fullMap: boolean)
@@ -1370,11 +1487,12 @@ export class Game extends Phaser.Scene
         const height = fullMap ? 650 : 500;
         const mapDisplayWidth = fullMap ? 760 : 540;
         const mapDisplayHeight = mapDisplayWidth * this.mapHeight / this.mapWidth;
+        this.closeClueOverlay();
         const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
         container.add(this.add.rectangle(0, 0, width, height, 0x071812, 0.97)
             .setStrokeStyle(4, 0xc5ad75));
         container.add(this.add.text(0, -height / 2 + 33,
-            fullMap ? 'FULL MAP - PLAYER LOCATION' : 'MAP OVERVIEW', {
+            fullMap ? t('game.mapFull') : t('game.mapOverview'), {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: fullMap ? '24px' : '21px',
                 color: '#ffe28a',
@@ -1397,6 +1515,7 @@ export class Game extends Phaser.Scene
         container.setScrollFactor(0).setDepth(6800);
         this.mapOverlay = container;
         this.mapOverlayOpen = true;
+        playOptionalSound(this, 'map_open');
         this.player.setVelocity(0, 0);
         this.createMapCloseButton();
         this.layoutUi(this.scale.width, this.scale.height);
@@ -1408,7 +1527,7 @@ export class Game extends Phaser.Scene
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'map-close-button';
-        button.textContent = 'CLOSE MAP';
+        button.textContent = t('game.closeMap');
         button.addEventListener('pointerdown', event => event.stopPropagation());
         button.addEventListener('pointerup', event => event.stopPropagation());
         button.addEventListener('click', event =>
@@ -1429,6 +1548,107 @@ export class Game extends Phaser.Scene
         this.mapCloseButton?.remove();
         this.mapCloseButton = undefined;
         this.game.canvas.focus();
+    }
+
+    handleClueHotkey (event: KeyboardEvent)
+    {
+        if (event.code !== 'KeyH' || this.gameModalOpen || this.isChatInputFocused())
+        {
+            return;
+        }
+        event.preventDefault();
+        this.toggleClueOverlay();
+    }
+
+    toggleClueOverlay ()
+    {
+        if (this.clueOverlayOpen)
+        {
+            this.closeClueOverlay();
+            return;
+        }
+        this.openClueOverlay();
+    }
+
+    openClueOverlay ()
+    {
+        if (!this.gameStarted || this.gameModalOpen || this.clueOverlayOpen)
+        {
+            return;
+        }
+        this.closeMapOverlay();
+        const target = this.hintsFound < this.totalHints
+            ? this.clueRoute[this.hintsFound].position
+            : this.finalTreasurePosition;
+        const clue = this.hintsFound < this.totalHints
+            ? this.getClueText(this.clueRoute[this.hintsFound])
+            : t('game.finalRiddle');
+        const width = 860;
+        const height = 650;
+        const mapWidth = 760;
+        const mapHeight = mapWidth * this.mapHeight / this.mapWidth;
+        const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
+        container.add(this.add.rectangle(0, 0, width, height, 0x071812, 0.97)
+            .setStrokeStyle(4, 0xc5ad75));
+        this.clueOverlayTitle = this.add.text(0, -height / 2 + 34, t('game.clueTitle'), {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '24px',
+            color: '#ffe28a',
+            align: 'center'
+        }).setOrigin(0.5);
+        container.add(this.clueOverlayTitle);
+        container.add(this.add.image(0, -40, 'island-map')
+            .setDisplaySize(mapWidth, mapHeight)
+            .setAlpha(0.92));
+        const targetX = (target.x / this.mapWidth) * mapWidth - mapWidth / 2;
+        const targetY = (target.y / this.mapHeight) * mapHeight - mapHeight / 2 - 40;
+        container.add(this.add.triangle(targetX, targetY, 0, -18, 14, 13, -14, 13, 0xffdc78)
+            .setOrigin(0.5));
+        container.add(this.add.circle(targetX, targetY, 24, 0xffdc78, 0.18)
+            .setStrokeStyle(3, 0xffdc78));
+        this.clueOverlayText = this.add.text(0, height / 2 - 93, clue, {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '18px',
+            color: '#f1ead5',
+            align: 'center',
+            wordWrap: { width: width - 80 }
+        }).setOrigin(0.5);
+        container.add(this.clueOverlayText);
+        container.setScrollFactor(0).setDepth(6900);
+        this.clueOverlay = container;
+        this.clueOverlayOpen = true;
+        playOptionalSound(this, 'map_open');
+        this.createClueCloseButton();
+        this.layoutUi(this.scale.width, this.scale.height);
+    }
+
+    createClueCloseButton ()
+    {
+        this.clueCloseButton?.remove();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'map-close-button clue-close-button';
+        button.textContent = t('game.closeClue');
+        button.addEventListener('pointerdown', event => event.stopPropagation());
+        button.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeClueOverlay();
+        });
+        document.body.append(button);
+        this.clueCloseButton = button;
+    }
+
+    closeClueOverlay ()
+    {
+        this.clueOverlay?.destroy();
+        this.clueOverlay = undefined;
+        this.clueOverlayOpen = false;
+        this.clueOverlayTitle = undefined;
+        this.clueOverlayText = undefined;
+        this.clueCloseButton?.remove();
+        this.clueCloseButton = undefined;
     }
 
     isChatInputFocused ()
@@ -1553,19 +1773,55 @@ export class Game extends Phaser.Scene
             found: this.hintsFound,
             total: this.totalHints
         }));
+        this.livesText.setText(`${t('game.lives')}  ${'♥ '.repeat(this.lives).trim()}`);
         const riddle = this.gameComplete
             ? t('game.treasureFound')
             : this.hintsFound < this.hintPositions.length
-                ? this.clueRoute[this.hintsFound].riddle
+                ? this.getClueText(this.clueRoute[this.hintsFound])
                 : this.isMultiplayer
                     ? t('game.finalRiddle')
-                    : this.clueRoute[this.hintsFound].riddle;
+                    : this.getClueText(this.clueRoute[this.hintsFound]);
         this.hintStatus.setText(riddle);
         this.controlsHint.setText([
             t('game.movePc'),
             t('game.interact'),
             ...(this.isMultiplayer ? [t('game.chatHint')] : [])
         ].join('\n'));
+        if (this.mapOverlayOpen)
+        {
+            const title = this.mapOverlay?.getAt(1);
+            if (title instanceof Phaser.GameObjects.Text)
+            {
+                title.setText(this.mapOverlay?.getData('fullMap')
+                    ? t('game.mapFull')
+                    : t('game.mapOverview'));
+            }
+            if (this.mapCloseButton) this.mapCloseButton.textContent = t('game.closeMap');
+        }
+        if (this.clueOverlayOpen)
+        {
+            this.clueOverlayTitle?.setText(t('game.clueTitle'));
+            this.clueOverlayText?.setText(this.hintsFound < this.totalHints
+                ? this.getClueText(this.clueRoute[this.hintsFound])
+                : t('game.finalRiddle'));
+            if (this.clueCloseButton) this.clueCloseButton.textContent = t('game.closeClue');
+        }
+        const waypointTitle = this.waypointOverlay?.getAt(1);
+        if (waypointTitle instanceof Phaser.GameObjects.Text)
+        {
+            waypointTitle.setText(t('game.waypointTitle'));
+        }
+        if (this.gameOverOverlay)
+        {
+            const title = this.gameOverOverlay.querySelector('.game-over-overlay__title');
+            const reason = this.gameOverOverlay.querySelector('.game-over-overlay__reason');
+            const restart = this.gameOverOverlay.querySelector('[data-action="restart"]');
+            const menu = this.gameOverOverlay.querySelector('[data-action="menu"]');
+            if (title) title.textContent = t('game.over');
+            if (reason) reason.textContent = t('game.deathReason', { reason: t('game.deathTrap') });
+            if (restart) restart.textContent = t('game.restart');
+            if (menu) menu.textContent = t('game.mainMenu');
+        }
 
         if (this.interactionPrompt.visible)
         {
@@ -1595,7 +1851,7 @@ export class Game extends Phaser.Scene
                 t('game.welcomeDescription'),
                 this.deviceMode === 'mobile' ? t('game.moveWelcomeMobile') : t('game.moveWelcomePc'),
                 t('game.firstRiddle'),
-                this.clueRoute[0].riddle,
+                this.getClueText(this.clueRoute[0]),
                 this.deviceMode === 'mobile' ? t('game.startMobile') : t('game.startPc')
             ];
             texts.forEach((text, index) =>
@@ -1701,7 +1957,7 @@ export class Game extends Phaser.Scene
     isGameUiPointer (pointer: Phaser.Input.Pointer)
     {
         return [pointer.event.target, pointer.downElement, pointer.upElement].some(target =>
-            target instanceof Element && target.closest('.hud-controls, .game-modal') !== null
+            target instanceof Element && target.closest('.hud-controls, .game-modal, .map-close-button') !== null
         );
     }
 
@@ -1786,7 +2042,7 @@ export class Game extends Phaser.Scene
 
             if (this.hintsFound < this.hintPositions.length)
             {
-                const nextRiddle = this.clueRoute[this.hintsFound].riddle;
+                const nextRiddle = this.getClueText(this.clueRoute[this.hintsFound]);
                 this.revealHint(this.hintsFound);
                 this.hintStatus.setText(nextRiddle);
                 this.showMessage(t('game.newRiddle'), '#ffe28a');
@@ -1795,12 +2051,14 @@ export class Game extends Phaser.Scene
             else
             {
                 this.revealFinalTreasure();
-                this.hintStatus.setText(this.isMultiplayer ? t('game.finalRiddle') : this.clueRoute[this.hintsFound].riddle);
+                this.hintStatus.setText(this.isMultiplayer
+                    ? t('game.finalRiddle')
+                    : this.getClueText(this.clueRoute[this.hintsFound]));
                 this.showMessage(t('game.finalRiddleRevealed'), '#ffe28a');
                 this.showWaypoint(this.finalTreasurePosition);
             }
 
-            playOptionalSound(this, 'clue_collect');
+            playOptionalSound(this, 'clue_pickup');
             return;
         }
 
@@ -1814,7 +2072,7 @@ export class Game extends Phaser.Scene
         this.player.setVelocity(0, 0);
         this.hintStatus.setText(t('game.treasureFound'));
         this.showMessage(t('game.youFoundTreasure'), '#ffe28a');
-        playOptionalSound(this, 'treasure_win');
+        playOptionalSound(this, 'victory');
 
         this.completionPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         this.completionPanel.add(this.add.rectangle(0, 0, 510, 150, 0x101b16, 0.94));
@@ -1844,7 +2102,7 @@ export class Game extends Phaser.Scene
         const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
         container.add(this.add.rectangle(0, 0, width, height, 0x091914, 0.96)
             .setStrokeStyle(3, 0xc5ad75));
-        container.add(this.add.text(0, -188, 'FULL-MAP WAYPOINT', {
+        container.add(this.add.text(0, -188, t('game.waypointTitle'), {
             fontFamily: 'Arial Black, sans-serif',
             fontSize: '22px',
             color: '#ffe28a',
@@ -1894,7 +2152,7 @@ export class Game extends Phaser.Scene
 
         this.lives--;
         this.invulnerable = true;
-        this.livesText.setText(`LIVES  ${'♥ '.repeat(this.lives).trim()}`);
+        this.livesText.setText(`${t('game.lives')}  ${'♥ '.repeat(this.lives).trim()}`);
         this.player.setTint(0xff6b63);
         this.tweens.add({
             targets: this.player,
@@ -1909,8 +2167,8 @@ export class Game extends Phaser.Scene
             }
         });
         this.cameras.main.shake(180, 0.012);
-        this.showMessage('TRAP! -1 LIFE', '#ff8b72');
-        playOptionalSound(this, 'trap_hit');
+        this.showMessage(t('game.trapHit'), '#ff8b72');
+        playOptionalSound(this, this.difficulty === 'hard' ? 'hard_trap_hit' : 'trap_hit');
 
         const trapSprite = trap as Phaser.Physics.Arcade.Sprite;
         trapSprite.setTint(0xff826b);
@@ -1926,9 +2184,41 @@ export class Game extends Phaser.Scene
     {
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
-        playOptionalSound(this, 'game_over');
-        this.registry.set('gameOverReason', 'Game Over — Out of Lives!');
-        this.scene.start('GameOver');
+        playOptionalSound(this, 'player_death');
+        this.createGameOverOverlay();
+    }
+
+    createGameOverOverlay ()
+    {
+        this.gameOverOverlay?.remove();
+        const overlay = document.createElement('div');
+        overlay.className = 'game-over-overlay';
+        overlay.innerHTML =
+            '<section class="game-over-overlay__card" role="dialog" aria-modal="true">' +
+            '<h2 class="game-over-overlay__title"></h2>' +
+            '<p class="game-over-overlay__reason"></p>' +
+            '<div class="game-over-overlay__actions">' +
+            '<button type="button" data-action="restart"></button>' +
+            '<button type="button" data-action="menu"></button>' +
+            '</div>' +
+            '</section>';
+        overlay.addEventListener('pointerdown', event => event.stopPropagation());
+        overlay.querySelector<HTMLButtonElement>('[data-action="restart"]')!.addEventListener('click', event =>
+        {
+            event.stopPropagation();
+            playOptionalSound(this, 'ui_click');
+            this.scene.restart();
+        });
+        overlay.querySelector<HTMLButtonElement>('[data-action="menu"]')!.addEventListener('click', event =>
+        {
+            event.stopPropagation();
+            playOptionalSound(this, 'ui_click');
+            this.registry.set('gameMode', null);
+            this.scene.start('MainMenu');
+        });
+        document.body.append(overlay);
+        this.gameOverOverlay = overlay;
+        this.refreshLocalizedUi();
     }
 
     showMessage (text: string, color: string)
@@ -2194,7 +2484,7 @@ export class Game extends Phaser.Scene
         this.victoryUsername = username;
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
-        playOptionalSound(this, 'treasure_win');
+        playOptionalSound(this, 'victory');
         this.victoryPanel = this.add.container(this.scale.width / 2, this.scale.height / 2);
         const panelWidth = Math.min(700, this.scale.width - 32);
         this.victoryPanel.add(this.add.rectangle(0, 0, panelWidth, 270, 0x101b16, 0.97)

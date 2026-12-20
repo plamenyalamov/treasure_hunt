@@ -136,7 +136,7 @@ export class DeviceSelection extends Phaser.Scene
 
     selectDevice (mode: 'pc' | 'mobile')
     {
-        playOptionalSound(this, 'click');
+        playOptionalSound(this, 'ui_click');
         this.registry.set('deviceMode', mode);
         this.scene.start('MainMenu');
     }

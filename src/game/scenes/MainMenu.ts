@@ -9,13 +9,12 @@ import { playOptionalSound } from '../soundManager';
 export class MainMenu extends Scene
 {
     background!: GameObjects.Graphics;
-    title: GameObjects.Text;
-    versionTag!: GameObjects.Text;
+    backgroundFar!: GameObjects.Graphics;
+    backgroundNear!: GameObjects.Graphics;
     menuButtons: GameObjects.Container[] = [];
-    characterToggle?: HTMLButtonElement;
     menuDom?: HTMLDivElement;
+    versionDom?: HTMLDivElement;
     menuDomButtons: HTMLButtonElement[] = [];
-    selectedCharacter: 'male' | 'female' = 'male';
     settingsModal?: SettingsModal;
     quitPanel?: GameObjects.Container;
 
@@ -26,23 +25,10 @@ export class MainMenu extends Scene
 
     create ()
     {
-        const registryCharacter = this.registry.get('explorerCharacter');
-        const storedCharacter = this.readStoredCharacter();
-        this.selectedCharacter = registryCharacter === 'male' || registryCharacter === 'female'
-            ? registryCharacter
-            : storedCharacter;
-        this.setCharacter(this.selectedCharacter);
         this.background = this.add.graphics().setDepth(-10);
+        this.backgroundFar = this.add.graphics().setDepth(-9);
+        this.backgroundNear = this.add.graphics().setDepth(-8);
         this.drawBackground(this.scale.width, this.scale.height);
-
-        this.title = this.add.text(512, 175, 'TREASURE HUNT', {
-            fontFamily: 'Arial Black, Impact, sans-serif',
-            fontSize: '58px',
-            color: '#f4e9c7',
-            stroke: '#c5ad75',
-            strokeThickness: 7,
-            align: 'center'
-        }).setOrigin(0.5).setDepth(100);
 
         this.menuButtons = [
             this.createMenuButton(t('menu.singleplayer'), () => this.startGame('single')),
@@ -51,14 +37,6 @@ export class MainMenu extends Scene
             this.createMenuButton(t('menu.quit'), () => this.quitGame())
         ];
         this.createDomMenuButtons();
-        this.createCharacterToggle();
-        this.versionTag = this.add.text(0, 0, 'V 0.9.1 beta', {
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '14px',
-            color: '#f4e9c7',
-            backgroundColor: '#101b34aa',
-            padding: { x: 8, y: 4 }
-        }).setOrigin(1, 1).setAlpha(0.82).setDepth(100);
         this.layoutMenu(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
@@ -66,8 +44,8 @@ export class MainMenu extends Scene
             this.scale.off('resize', this.handleResize, this);
             this.input.keyboard?.off('keydown-ESC', this.handleEscape, this);
             this.settingsModal?.close();
-            this.characterToggle?.remove();
             this.menuDom?.remove();
+            this.versionDom?.remove();
         });
 
         this.input.keyboard?.on('keydown-ESC', this.handleEscape, this);
@@ -78,25 +56,91 @@ export class MainMenu extends Scene
     drawBackground (width: number, height: number)
     {
         this.background.clear();
+        this.backgroundFar.clear();
+        this.backgroundNear.clear();
         this.background.fillGradientStyle(0x07152f, 0x101b34, 0x59351d, 0x9a6228, 1);
         this.background.fillRect(0, 0, width, height);
-        this.background.fillStyle(0xffd78a, 0.18);
-        this.background.fillCircle(width * 0.78, height * 0.18, Math.min(width, height) * 0.15);
-        this.background.fillStyle(0x173c2b, 0.72);
-        for (let i = 0; i < 18; i++)
+        this.drawDistantRuins(width, height);
+        this.drawJungleSilhouettes(width, height);
+    }
+
+    drawDistantRuins (width: number, height: number)
+    {
+        const far = this.backgroundFar;
+        far.fillStyle(0x172a29, 0.35);
+        const baseY = height * 0.78;
+        const templeWidth = Math.min(260, width * 0.24);
+        const templeX = width * 0.5;
+        far.fillTriangle(templeX - templeWidth * 0.62, baseY,
+            templeX, baseY - templeWidth * 0.32, templeX + templeWidth * 0.62, baseY);
+        far.fillRect(templeX - templeWidth * 0.48, baseY,
+            templeWidth * 0.96, height * 0.13);
+        far.fillRect(templeX - templeWidth * 0.36, baseY - height * 0.07,
+            templeWidth * 0.72, height * 0.07);
+        far.fillRect(templeX - templeWidth * 0.24, baseY - height * 0.12,
+            templeWidth * 0.48, height * 0.05);
+        far.fillStyle(0x0d1b20, 0.42);
+        far.fillRect(templeX - templeWidth * 0.08, baseY - height * 0.045,
+            templeWidth * 0.16, height * 0.09);
+    }
+
+    drawJungleSilhouettes (width: number, height: number)
+    {
+        const near = this.backgroundNear;
+        near.fillStyle(0x101f20, 0.76);
+        near.fillRect(0, height * 0.88, width, height * 0.12);
+        near.fillStyle(0x172a24, 0.64);
+        const fernCount = Math.max(5, Math.floor(width / 150));
+        for (let i = 0; i < fernCount; i++)
         {
-            const x = (i * 97) % width;
-            const y = height * (0.78 + (i % 4) * 0.055);
-            this.background.fillCircle(x, y, 46 + (i % 3) * 11);
+            const x = (i + 0.5) * width / fernCount;
+            const baseY = height * (0.95 + (i % 2) * 0.025);
+            const size = Math.min(130, width * 0.12);
+            near.fillEllipse(x, baseY, size * 0.45, size * 0.16);
+            near.fillEllipse(x - size * 0.22, baseY - size * 0.08,
+                size * 0.42, size * 0.13);
+            near.fillEllipse(x + size * 0.24, baseY - size * 0.06,
+                size * 0.42, size * 0.13);
         }
-        this.background.fillStyle(0x8a7b62, 0.38);
-        this.background.fillRect(width * 0.06, height * 0.15, 42, height * 0.55);
-        this.background.fillRect(width * 0.89, height * 0.12, 54, height * 0.62);
-        this.background.lineStyle(3, 0x4f7c43, 0.55);
-        for (let i = 0; i < 7; i++)
+
+        const drawPalm = (x: number, baseY: number, scale: number, flip: boolean) =>
         {
-            const x = width * (0.08 + i * 0.14);
-            this.background.lineBetween(x, 0, x + 35, height);
+            const direction = flip ? -1 : 1;
+            near.lineStyle(9 * scale, 0x132622, 0.88);
+            near.beginPath();
+            near.moveTo(x, baseY);
+            near.lineTo(x + direction * 14 * scale, baseY - 120 * scale);
+            near.lineTo(x + direction * 34 * scale, baseY - 220 * scale);
+            near.strokePath();
+            near.lineStyle(5 * scale, 0x1c3329, 0.82);
+            const crownX = x + direction * 34 * scale;
+            const crownY = baseY - 220 * scale;
+            for (let i = 0; i < 8; i++)
+            {
+                const angle = -Math.PI * 0.92 + i * Math.PI * 0.26;
+                const length = (72 + (i % 3) * 13) * scale;
+                near.beginPath();
+                near.moveTo(crownX, crownY);
+                near.lineTo(crownX + Math.cos(angle) * length,
+                    crownY + Math.sin(angle) * length);
+                near.strokePath();
+            }
+        };
+        drawPalm(width * 0.055, height, Math.max(0.72, width / 1200), false);
+        drawPalm(width * 0.945, height, Math.max(0.72, width / 1200), true);
+        drawPalm(width * 0.16, height * 0.93, 0.55, true);
+        drawPalm(width * 0.84, height * 0.93, 0.55, false);
+
+        near.lineStyle(3, 0x193128, 0.52);
+        for (let i = 0; i < 4; i++)
+        {
+            const side = i < 2 ? 0 : width;
+            const startY = height * (0.18 + i * 0.09);
+            near.beginPath();
+            near.moveTo(side, startY);
+            near.lineTo(side + (side === 0 ? 1 : -1) * width * 0.12,
+                startY + height * 0.16);
+            near.strokePath();
         }
     }
 
@@ -109,12 +153,10 @@ export class MainMenu extends Scene
     {
         const scale = Math.min(1, width / 500, height / 680);
         const centerX = width / 2;
-        const titleY = height * 0.23;
         const buttonStartY = height * 0.44;
         const buttonSpacing = Math.min(76, height * 0.1);
 
         this.drawBackground(width, height);
-        this.title.setPosition(centerX, titleY).setFontSize(Math.min(58, width * 0.09));
         this.menuButtons.forEach((button, index) =>
         {
             button.setPosition(centerX, buttonStartY + index * buttonSpacing);
@@ -128,9 +170,6 @@ export class MainMenu extends Scene
             );
             button.input!.cursor = 'pointer';
         });
-        this.versionTag.setPosition(width - 18, height - 14)
-            .setFontSize(Math.max(12, Math.min(15, width * 0.015)));
-
         if (this.quitPanel)
         {
             this.quitPanel.setPosition(centerX, height / 2);
@@ -139,41 +178,62 @@ export class MainMenu extends Scene
     }
 
     createDomMenuButtons ()
+    {
+        const panel = document.createElement('div');
+        panel.className = 'main-menu-actions';
+        const title = document.createElement('h1');
+        title.className = 'main-menu-actions__title';
+        title.textContent = 'TREASURE HUNT';
+        const actions = document.createElement('div');
+        actions.className = 'main-menu-actions__buttons';
+        const handlers = [
+            () => this.startGame('single'),
+            () => this.startGame('multi'),
+            () => this.openSettings(),
+            () => this.quitGame()
+        ];
+        const labels = [
+            t('menu.singleplayer'),
+            t('menu.multiplayer'),
+            t('menu.settings'),
+            t('menu.quit')
+        ];
+        const icons = [
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.4"/><path d="M5.5 21v-3.2c0-3.5 2.9-6.3 6.5-6.3s6.5 2.8 6.5 6.3V21"/></svg>',
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2.5 21v-3.3c0-3 2.4-5.4 5.5-5.4 1.7 0 3.2.8 4.2 2M21.5 21v-3.3c0-3-2.4-5.4-5.5-5.4-1.7 0-3.2.8-4.2 2M8 21v-2.5c0-2.2 1.8-4 4-4s4 1.8 4 4V21"/></svg>',
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/><circle cx="12" cy="12" r="7"/></svg>',
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H4v18h6M14 7l5 5-5 5M19 12H8"/></svg>'
+        ];
+        labels.forEach((label, index) =>
         {
-            const panel = document.createElement('div');
-            panel.className = 'main-menu-actions';
-            const actions = [
-                () => this.startGame('single'),
-                () => this.startGame('multi'),
-                () => this.openSettings(),
-                () => this.quitGame()
-            ];
-            const labels = [
-                t('menu.singleplayer'),
-                t('menu.multiplayer'),
-                t('menu.settings'),
-                t('menu.quit')
-            ];
-            labels.forEach((label, index) =>
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `main-menu-actions__button${index === 0
+                ? ' main-menu-actions__button--primary'
+                : ' main-menu-actions__button--secondary'}`;
+            button.innerHTML = `<span class="main-menu-actions__icon">${icons[index]}</span>` +
+                `<span class="main-menu-actions__label">${label}</span>`;
+            button.addEventListener('pointerdown', event => event.stopPropagation());
+            button.addEventListener('pointerup', event => event.stopPropagation());
+            button.addEventListener('click', event =>
             {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'main-menu-actions__button';
-                button.textContent = label;
-                button.addEventListener('pointerdown', event => event.stopPropagation());
-                button.addEventListener('pointerup', event => event.stopPropagation());
-                button.addEventListener('click', event =>
-                {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    playOptionalSound(this, 'click');
-                    actions[index]();
-                });
-                panel.append(button);
-                this.menuDomButtons.push(button);
+                event.preventDefault();
+                event.stopPropagation();
+                playOptionalSound(this, 'ui_click');
+                handlers[index]();
             });
-            document.body.append(panel);
-            this.menuDom = panel;
+            actions.append(button);
+            this.menuDomButtons.push(button);
+        });
+        panel.append(title, actions);
+        document.body.append(panel);
+        this.menuDom = panel;
+
+        const version = document.createElement('div');
+        version.className = 'main-menu-version';
+        version.textContent = 'V 0.9.4 beta';
+        document.body.append(version);
+        this.versionDom = version;
     }
 
     createMenuButton (label: string, action: () => void)
@@ -230,83 +290,10 @@ export class MainMenu extends Scene
             drawButton('active');
             this.tweens.killTweensOf(container);
             this.tweens.add({ targets: container, scale: container.getData('baseScale') * 0.97, duration: 65, ease: 'Sine.easeOut' });
-            playOptionalSound(this, 'click');
+            playOptionalSound(this, 'ui_click');
             action();
         });
         return container;
-    }
-
-    createCharacterToggle ()
-    {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'character-toggle';
-        button.innerHTML =
-            '<span class="character-toggle__preview" aria-hidden="true"></span>' +
-            '<span class="character-toggle__copy">' +
-            '<strong class="character-toggle__label"></strong>' +
-            '<small>Tap to switch gender</small>' +
-            '</span>';
-        button.addEventListener('pointerdown', event => event.stopPropagation());
-        button.addEventListener('pointerup', event => event.stopPropagation());
-        button.addEventListener('click', event =>
-        {
-            event.preventDefault();
-            event.stopPropagation();
-            this.toggleCharacter();
-        });
-        document.body.append(button);
-        this.characterToggle = button;
-        this.updateCharacterToggle();
-    }
-
-    toggleCharacter ()
-    {
-        playOptionalSound(this, 'click');
-        this.setCharacter(this.selectedCharacter === 'male' ? 'female' : 'male');
-        this.updateCharacterToggle();
-    }
-
-    setCharacter (character: 'male' | 'female')
-    {
-        this.selectedCharacter = character;
-        this.registry.set('explorerCharacter', character);
-        try
-        {
-            window.localStorage.setItem('explorerCharacter', character);
-        }
-        catch
-        {
-            // The registry still preserves the selection for this session.
-        }
-    }
-
-    readStoredCharacter (): 'male' | 'female'
-    {
-        try
-        {
-            return window.localStorage.getItem('explorerCharacter') === 'female'
-                ? 'female'
-                : 'male';
-        }
-        catch
-        {
-            return 'male';
-        }
-    }
-
-    updateCharacterToggle ()
-    {
-        if (!this.characterToggle) return;
-        const label = this.characterToggle.querySelector('.character-toggle__label');
-        const preview = this.characterToggle.querySelector('.character-toggle__preview');
-        const isFemale = this.selectedCharacter === 'female';
-        if (label) label.textContent = isFemale ? 'FEMALE EXPLORER' : 'MALE EXPLORER';
-        if (preview) preview.textContent = isFemale ? '♀' : '♂';
-        this.characterToggle.dataset.character = this.selectedCharacter;
-        this.characterToggle.setAttribute('aria-pressed', isFemale ? 'true' : 'false');
-        this.characterToggle.setAttribute('aria-label',
-            `Explorer gender: ${isFemale ? 'Female' : 'Male'}. Tap to switch.`);
     }
 
     startGame (mode: 'single' | 'multi')
@@ -318,7 +305,7 @@ export class MainMenu extends Scene
         }
 
         this.registry.set('gameMode', mode);
-        this.scene.start('Game');
+        this.scene.start('PreGame');
     }
 
     openSettings ()
@@ -344,7 +331,8 @@ export class MainMenu extends Scene
         });
         this.menuDomButtons.forEach((button, index) =>
         {
-            button.textContent = t(keys[index]);
+            const label = button.querySelector('.main-menu-actions__label');
+            if (label) label.textContent = t(keys[index]);
         });
     }
 

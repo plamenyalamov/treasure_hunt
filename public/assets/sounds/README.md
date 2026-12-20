@@ -3,10 +3,14 @@
 Place the following optional MP3 files in this folder. The game safely ignores
 missing files, so it can run before the audio is supplied.
 
-- `click.mp3` - menu and character selection clicks
+- `ui_click.mp3` - menu, setup, and character selection clicks
 - `footstep.mp3` - explorer movement
-- `clue_collect.mp3` - clue pickup
+- `clue_pickup.mp3` - clue pickup
+- `map_open.mp3` - full map and clue/map overlay
 - `trap_hit.mp3` - trap damage / life lost
-- `game_over.mp3` - out-of-lives game over
-- `treasure_win.mp3` - treasure victory
+- `player_death.mp3` - out-of-lives game over
+- `victory.mp3` - treasure victory
 - `bg_jungle.mp3` - looping jungle ambience
+- `hard_enter.mp3` - Hard mode selection/start sting
+- `hard_trap_hit.mp3` - Hard mode trap damage
+- `hard_ambient.mp3` - looping Hard mode ambience

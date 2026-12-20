@@ -8,7 +8,8 @@ export type GameHudControls = {
 export function createGameHudControls (
     onHome: () => void,
     onSettings: () => void,
-    onMap: () => void
+    onMap: () => void,
+    onClue: () => void
 ): GameHudControls
 {
     const controls = document.createElement('div');
@@ -18,16 +19,19 @@ export function createGameHudControls (
 
     const home = createIconButton('hud-controls__button--home', homeIcon, onHome);
     const map = createIconButton('hud-controls__button--map', mapIcon, onMap);
+    const clue = createIconButton('hud-controls__button--clue', clueIcon, onClue);
     const settings = createIconButton('hud-controls__button--settings', settingsIcon, onSettings);
-    controls.append(home, map, settings);
+    controls.append(home, map, clue, settings);
     document.body.append(controls);
     const refresh = () =>
     {
         controls.setAttribute('aria-label', t('hud.controls'));
         home.setAttribute('aria-label', t('hud.home'));
         home.title = t('hud.home');
-        map.setAttribute('aria-label', 'Open full map (M)');
-        map.title = 'Open full map (M)';
+        map.setAttribute('aria-label', t('hud.map'));
+        map.title = t('hud.map');
+        clue.setAttribute('aria-label', t('hud.clue'));
+        clue.title = t('hud.clue');
         settings.setAttribute('aria-label', t('hud.settings'));
         settings.title = t('hud.settings');
     };
@@ -75,4 +79,9 @@ const mapIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     '<path d="M3 6.5 8.5 4l7 2.5L21 4v13.5L15.5 20l-7-2.5L3 20V6.5Z" />' +
     '<path d="M8.5 4v13.5M15.5 6.5V20" />' +
     '<circle cx="12" cy="11" r="2.2" />' +
+    '</svg>';
+
+const clueIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+    '<path d="M5 3h12l2 2v16H5V3Z" />' +
+    '<path d="M8 8h8M8 12h8M8 16h5" />' +
     '</svg>';

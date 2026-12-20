@@ -81,13 +81,17 @@ export class Preloader extends Scene
     private async loadOptionalAudio ()
     {
         const audioFiles = [
-            'click',
+            'ui_click',
             'footstep',
-            'clue_collect',
+            'clue_pickup',
+            'map_open',
             'trap_hit',
-            'game_over',
-            'treasure_win',
-            'bg_jungle'
+            'player_death',
+            'victory',
+            'bg_jungle',
+            'hard_enter',
+            'hard_trap_hit',
+            'hard_ambient'
         ];
 
         const available: string[] = [];

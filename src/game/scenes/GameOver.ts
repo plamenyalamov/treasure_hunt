@@ -43,7 +43,7 @@ export class GameOver extends Scene
         this.replayButton = this.createButton(
             this.scale.width * 0.62, this.scale.height * 0.66, 'PLAY AGAIN', () => this.playAgain()
         );
-        playOptionalSound(this, 'game_over');
+        playOptionalSound(this, 'player_death');
 
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
@@ -75,7 +75,7 @@ export class GameOver extends Scene
         }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setDepth(100);
         button.on('pointerdown', () =>
         {
-            playOptionalSound(this, 'click');
+            playOptionalSound(this, 'ui_click');
             action();
         });
         return button;
