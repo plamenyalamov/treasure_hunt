@@ -1,8 +1,10 @@
 import { Scene } from 'phaser';
 
 import { t } from '../i18n';
-import { playOptionalSound } from '../soundManager';
-import { applyTheme, createChristmasSky, getTheme } from '../theme';
+import { playOptionalSound, playSceneMusic, stopSceneMusic } from '../soundManager';
+import { createSettingsModal, SettingsModal } from '../settingsModal';
+import { applyTheme, createChristmasSky, getTheme, setTheme, Theme } from '../theme';
+import { adoptMenuShell, SharedMenuShell } from '../menuShell';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -11,6 +13,9 @@ export class PreGame extends Scene
     panel?: HTMLElement;
     selectedDifficulty: Difficulty = 'normal';
     selectedCharacter: 'male' | 'female' = 'male';
+    settingsModal?: SettingsModal;
+    themeToggle?: HTMLButtonElement;
+    sharedShell?: SharedMenuShell;
 
     constructor ()
     {
@@ -20,6 +25,7 @@ export class PreGame extends Scene
     create ()
     {
         applyTheme(getTheme());
+        playSceneMusic(this, 'menu', getTheme() === 'christmas');
         const registryCharacter = this.registry.get('explorerCharacter');
         this.selectedCharacter = registryCharacter === 'female'
             ? 'female'
@@ -31,15 +37,7 @@ export class PreGame extends Scene
         panel.dataset.theme = getTheme();
         panel.setAttribute('aria-labelledby', 'pre-game-title');
         panel.innerHTML =
-            '<div class="pre-game__backdrop">' +
-            '<svg class="pre-game__winter" viewBox="0 0 1400 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
-            '<g><path d="M0 900 0 760 90 530 180 760 180 900Z"/>' +
-            '<path d="M80 900 80 730 175 480 270 730 270 900Z"/>' +
-            '<path d="M1400 900 1400 760 1310 530 1220 760 1220 900Z"/>' +
-            '<path d="M1320 900 1320 730 1225 480 1130 730 1130 900Z"/></g>' +
-            '<g><path d="M520 900 520 780 700 520 880 780 880 900Z"/>' +
-            '<path d="M630 900 630 830 700 710 770 830 770 900Z"/></g>' +
-            '</svg></div>' +
+            '<div class="pre-game__backdrop"></div>' +
             '<div class="pre-game__shell">' +
             '<header class="pre-game__header">' +
             '<p class="pre-game__eyebrow"></p>' +
@@ -55,6 +53,7 @@ export class PreGame extends Scene
             '</div>' +
             '</div>' +
             '<div class="pre-game__actions">' +
+            '<button type="button" class="pre-game__button pre-game__button--secondary" data-action="settings"></button>' +
             '<button type="button" class="pre-game__button pre-game__button--secondary" data-action="back"></button>' +
             '<button type="button" class="pre-game__button pre-game__button--primary" data-action="start"></button>' +
             '</div>' +
@@ -106,7 +105,13 @@ export class PreGame extends Scene
         {
             event.stopPropagation();
             playOptionalSound(this, 'ui_click');
-            this.scene.start('MainMenu');
+            this.scene.stop();
+        });
+        panel.querySelector<HTMLButtonElement>('[data-action="settings"]')!.addEventListener('click', event =>
+        {
+            event.stopPropagation();
+            playOptionalSound(this, 'ui_click');
+            this.openSettings();
         });
         panel.querySelector<HTMLButtonElement>('[data-action="start"]')!.addEventListener('click', event =>
         {
@@ -116,17 +121,77 @@ export class PreGame extends Scene
             this.startGame();
         });
 
-        document.body.append(panel);
-        createChristmasSky(panel);
-        this.panel = panel;
+        const sharedShell = adoptMenuShell(
+            panel.querySelector<HTMLElement>('.pre-game__shell')!,
+            'main-menu-actions--pregame'
+        );
+        if (sharedShell)
+        {
+            this.sharedShell = sharedShell;
+            this.panel = sharedShell.shell;
+            panel.remove();
+        }
+        else
+        {
+            document.body.append(panel);
+            this.createThemeToggle();
+            createChristmasSky(panel);
+            this.panel = panel;
+        }
         this.refreshLabels();
         this.selectDifficulty(this.selectedDifficulty);
         this.refreshCharacterButtons(panel);
         this.events.once('shutdown', () =>
         {
+            if (this.sharedShell)
+            {
+                this.sharedShell.restore();
+                this.sharedShell = undefined;
+            }
+            else
+            {
+                stopSceneMusic();
+            }
+            this.settingsModal?.close();
+            this.themeToggle?.remove();
+            this.themeToggle = undefined;
             panel.remove();
             this.panel = undefined;
         });
+    }
+
+    createThemeToggle ()
+    {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'theme-toggle';
+        button.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            const nextTheme: Theme = getTheme() === 'christmas' ? 'jungle' : 'christmas';
+            setTheme(nextTheme);
+            playSceneMusic(this, 'menu', nextTheme === 'christmas');
+            playOptionalSound(this, 'THEME_TOGGLE');
+            this.refreshThemeToggle();
+        });
+        document.body.append(button);
+        this.themeToggle = button;
+        this.refreshThemeToggle();
+    }
+
+    refreshThemeToggle ()
+    {
+        if (!this.themeToggle) return;
+        const christmas = getTheme() === 'christmas';
+        this.themeToggle.classList.toggle('theme-toggle--christmas', christmas);
+        this.themeToggle.setAttribute('aria-pressed', String(christmas));
+        this.themeToggle.setAttribute('aria-label',
+            `${t('theme.toggle')}: ${christmas ? t('theme.christmas') : t('theme.jungle')}`);
+        this.themeToggle.innerHTML =
+            '<span class="theme-toggle__icon" aria-hidden="true">❄<i></i></span>' +
+            `<span class="theme-toggle__label">${christmas ? t('theme.christmas') : t('theme.jungle')}</span>` +
+            '<span class="theme-toggle__track"><i></i></span>';
     }
 
     selectDifficulty (difficulty: Difficulty)
@@ -153,6 +218,7 @@ export class PreGame extends Scene
     refreshLabels ()
     {
         if (!this.panel) return;
+        this.refreshThemeToggle();
         const setText = (selector: string, text: string) =>
         {
             const element = this.panel?.querySelector(selector);
@@ -164,6 +230,7 @@ export class PreGame extends Scene
         setText('[data-gender="male"]', t('preGame.male'));
         setText('[data-gender="female"]', t('preGame.female'));
         setText('[data-action="back"]', t('preGame.back'));
+        setText('[data-action="settings"]', t('menu.settings'));
         setText('[data-action="start"]', t('preGame.start'));
         const difficultyKeys = {
             easy: 'preGame.easy',
@@ -180,6 +247,22 @@ export class PreGame extends Scene
             setText(`[data-difficulty="${difficulty}"] .pre-game__card-title`, t(difficultyKeys[difficulty]));
             setText(`[data-difficulty="${difficulty}"] .pre-game__card-description`, t(descriptionKeys[difficulty]));
         });
+    }
+
+    openSettings ()
+    {
+        if (this.settingsModal) return;
+        playOptionalSound(this, 'MODAL_OPEN');
+        this.settingsModal = createSettingsModal(
+            this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc',
+            () => this.refreshLabels(),
+            () =>
+            {
+                playOptionalSound(this, 'MODAL_CLOSE');
+                this.settingsModal = undefined;
+                this.game.canvas.focus();
+            }
+        );
     }
 
     setCharacter (character: 'male' | 'female')
@@ -214,6 +297,7 @@ export class PreGame extends Scene
     {
         this.registry.set('gameMode', 'single');
         this.registry.set('difficulty', this.selectedDifficulty);
+        this.scene.stop('MainMenu');
         this.scene.start('Game');
     }
 }

@@ -3,6 +3,37 @@ html {
     height: 100%;
 }
 
+.menu-background {
+    position: fixed;
+    z-index: 0;
+    inset: 0;
+    overflow: hidden;
+    background:
+        radial-gradient(circle at 50% 20%, rgba(255, 215, 138, 0.12), transparent 28%),
+        linear-gradient(145deg, #07152f, #101b34 54%, #59351d);
+    pointer-events: none;
+}
+
+.menu-background::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at center, transparent 35%, rgba(2, 8, 10, 0.52) 100%);
+}
+
+.menu-background__image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+}
+
+.menu-background__image--hidden,
+.menu-logo--hidden {
+    display: none;
+}
+
 body {
     margin: 0;
     padding: 0;
@@ -10,7 +41,7 @@ body {
     height: 100%;
     color: rgba(255, 255, 255, 0.87);
     background: linear-gradient(160deg, #07152f 0%, #14203a 52%, #71431f 100%);
-    font-family: Arial, Helvetica, sans-serif;
+    font-family: "Noto Sans KR", "Noto Sans JP", Arial, Helvetica, sans-serif;
     overflow: hidden;
 }
 
@@ -53,64 +84,74 @@ body {
 
 .main-menu-actions {
     position: fixed;
-    z-index: 1200;
+    z-index: 20;
     top: 50%;
     left: 50%;
     width: min(430px, calc(100vw - 32px));
+    box-sizing: border-box;
     max-height: calc(100dvh - 32px);
     padding: clamp(24px, 4vw, 38px);
     border: 1px solid rgba(197, 173, 117, 0.55);
     border-radius: 20px;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     background: rgba(12, 25, 28, 0.94);
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.48);
     transform: translate(-50%, -50%);
     pointer-events: auto;
+    z-index: 20;
+}
+
+.main-menu-actions--view {
+    width: min(1120px, calc(100vw - 32px));
+    box-sizing: border-box;
+    padding: 22px;
+    animation: menu-view-enter 240ms ease-out;
+}
+
+.main-menu-actions--view .pre-game__shell,
+.main-menu-actions--view .multiplayer-lobby__shell {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 76px);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+@keyframes menu-view-enter {
+    from {
+        opacity: 0;
+        transform: translate(-50%, -48%) scale(0.985);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+    }
 }
 
 .main-menu-actions__title {
-    margin: 0 0 clamp(24px, 4vw, 34px);
-    color: #f4e9c7;
-    font: 900 clamp(30px, 6vw, 48px)/1 Arial, sans-serif;
-    text-align: center;
-    letter-spacing: 0.5px;
-}
-
-.santa-t {
-    position: relative;
-    display: inline-block;
-}
-
-.santa-hat {
-    display: none;
-}
-
-body.theme-christmas .santa-hat {
-    position: absolute;
-    z-index: 2;
     display: block;
-    top: -0.48em;
-    right: -0.22em;
-    width: 0.94em;
-    height: 0.64em;
-    overflow: visible;
-    transform: rotate(23deg);
-    transform-origin: left bottom;
-    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.26));
+    width: auto;
+    height: auto;
+    max-width: min(100%, 420px);
+    max-height: 170px;
+    margin: 0 auto 16px;
+    object-fit: contain;
 }
 
-.santa-hat__red {
-    fill: #c72f37;
-}
-
-.santa-hat__trim,
-.santa-hat__pom {
-    fill: #fffaf1;
+.main-menu-actions__title img {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: min(100%, 420px);
+    max-height: 170px;
+    margin: 0 auto;
+    object-fit: contain;
 }
 
 .christmas-sky {
     position: absolute;
-    z-index: 0;
+    z-index: 1;
     inset: 0;
     display: none;
     overflow: hidden;
@@ -119,7 +160,7 @@ body.theme-christmas .santa-hat {
 
 .christmas-sky--fixed {
     position: fixed;
-    z-index: 1150;
+    z-index: 1;
 }
 
 body.theme-christmas .christmas-sky {
@@ -239,9 +280,8 @@ body.theme-christmas .christmas-sky {
 body.theme-christmas .pre-game__backdrop,
 body.theme-christmas .multiplayer-lobby__backdrop {
     background:
-        radial-gradient(circle at 50% 16%, rgba(255, 246, 211, 0.24), transparent 26%),
-        radial-gradient(circle at 72% 38%, rgba(157, 213, 235, 0.19), transparent 24%),
-        linear-gradient(145deg, #173b64, #4b7896 54%, #d4a774);
+        linear-gradient(rgba(2, 12, 24, 0.16), rgba(2, 12, 24, 0.48)),
+        url('assets/bg_christmas.png') center / cover no-repeat;
 }
 
 body.theme-christmas .pre-game__backdrop::before,
@@ -256,7 +296,7 @@ body.theme-christmas .multiplayer-lobby__backdrop > svg {
 body.theme-christmas .pre-game__shell,
 body.theme-christmas .multiplayer-lobby__shell,
 body.theme-christmas .main-menu-actions {
-    z-index: 2;
+    z-index: 20;
 }
 
 @media (max-width: 520px) {
@@ -265,14 +305,12 @@ body.theme-christmas .main-menu-actions {
         width: clamp(160px, 50vw, 250px);
     }
 
-    .santa-hat {
-        right: -0.16em;
-    }
 }
 
 .main-menu-actions__buttons {
     display: grid;
     gap: 10px;
+    flex-wrap: wrap;
 }
 
 .main-menu-actions__button {
@@ -363,7 +401,7 @@ body.theme-christmas .main-menu-actions {
 
 .main-menu-version {
     position: fixed;
-    z-index: 1200;
+    z-index: 50;
     right: calc(env(safe-area-inset-right, 0px) + 18px);
     bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
     padding: 7px 11px;
@@ -382,7 +420,7 @@ body.theme-christmas .main-menu-actions {
     }
 
     .main-menu-actions__title {
-        margin-bottom: 22px;
+        margin-bottom: 12px;
     }
 
     .main-menu-actions__button {
@@ -392,7 +430,7 @@ body.theme-christmas .main-menu-actions {
 
 .multiplayer-lobby {
     position: fixed;
-    z-index: 1200;
+    z-index: 20;
     inset: 0;
     display: grid;
     place-items: center;
@@ -400,6 +438,52 @@ body.theme-christmas .main-menu-actions {
     overflow: auto;
     color: #f4e9c7;
     pointer-events: auto;
+    isolation: isolate;
+}
+
+.main-menu-actions::after,
+.pre-game__shell::after,
+.multiplayer-lobby__shell::after {
+    content: '';
+    position: absolute;
+    z-index: 30;
+    inset: -10px;
+    border: 2px solid transparent;
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.theme-christmas .main-menu-actions::after,
+body.theme-christmas .pre-game__shell::after,
+body.theme-christmas .multiplayer-lobby__shell::after {
+    opacity: 1;
+    border-color: rgba(255, 230, 170, 0.42);
+    background:
+        radial-gradient(circle at 0 0, #ef4747 0 5px, transparent 6px),
+        radial-gradient(circle at 50% 0, #f1c75b 0 5px, transparent 6px),
+        radial-gradient(circle at 100% 0, #36a46a 0 5px, transparent 6px),
+        radial-gradient(circle at 100% 50%, #77c7ed 0 5px, transparent 6px),
+        radial-gradient(circle at 100% 100%, #ef4747 0 5px, transparent 6px),
+        radial-gradient(circle at 50% 100%, #f1c75b 0 5px, transparent 6px),
+        radial-gradient(circle at 0 100%, #36a46a 0 5px, transparent 6px),
+        radial-gradient(circle at 0 50%, #77c7ed 0 5px, transparent 6px);
+    background-repeat: no-repeat;
+    filter: drop-shadow(0 0 4px rgba(255, 226, 138, 0.65));
+    animation: string-lights-twinkle 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes string-lights-twinkle {
+    from { filter: drop-shadow(0 0 3px rgba(255, 226, 138, 0.45)); }
+    to { filter: drop-shadow(0 0 7px rgba(255, 226, 138, 0.88)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.theme-christmas .main-menu-actions::after,
+    body.theme-christmas .pre-game__shell::after,
+    body.theme-christmas .multiplayer-lobby__shell::after {
+        animation: none;
+    }
 }
 
 .multiplayer-lobby__backdrop {
@@ -407,8 +491,8 @@ body.theme-christmas .main-menu-actions {
     inset: 0;
     overflow: hidden;
     background:
-        radial-gradient(circle at 78% 18%, rgba(255, 215, 138, 0.15), transparent 24%),
-        linear-gradient(145deg, #07152f, #101b34 54%, #59351d);
+        linear-gradient(rgba(2, 8, 10, 0.22), rgba(2, 8, 10, 0.54)),
+        url('assets/bg_jungle.png') center / cover no-repeat;
     pointer-events: none;
 }
 
@@ -714,7 +798,7 @@ body.theme-christmas .main-menu-actions {
 
     .theme-toggle {
         position: fixed;
-        z-index: 1500;
+        z-index: 50;
         top: 20px;
         right: 20px;
         display: flex;
@@ -950,7 +1034,7 @@ body.theme-christmas .main-menu-actions {
 
     .theme-toggle {
         position: fixed;
-        z-index: 1250;
+        z-index: 50;
         top: calc(env(safe-area-inset-top, 0px) + 16px);
         right: calc(env(safe-area-inset-right, 0px) + 16px);
         display: flex;
@@ -1043,7 +1127,7 @@ body.theme-christmas .main-menu-actions {
 
     .main-menu-snow {
         position: fixed;
-        z-index: 1150;
+        z-index: 1;
         inset: 0;
         overflow: hidden;
         opacity: 0;
@@ -1261,7 +1345,7 @@ body.theme-christmas .main-menu-actions {
 
 .theme-toggle {
     position: fixed;
-    z-index: 1500;
+    z-index: 50;
     top: 20px;
     right: 20px;
     display: flex;
@@ -1495,6 +1579,152 @@ body.theme-christmas .victory-modal__button--primary {
     outline-offset: 3px;
 }
 
+.map-unlock-button {
+    position: fixed;
+    z-index: 7100;
+    top: calc(env(safe-area-inset-top, 0px) + 72px);
+    right: calc(env(safe-area-inset-right, 0px) + 18px);
+    min-height: 44px;
+    padding: 10px 16px;
+    border: 2px solid #ffe28a;
+    border-radius: 10px;
+    color: #17283b;
+    font: 700 14px/1.2 Arial, sans-serif;
+    background: #ffe28a;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+    pointer-events: auto;
+    touch-action: manipulation;
+}
+
+.economy-widget {
+    position: fixed;
+    z-index: 6100;
+    top: calc(env(safe-area-inset-top, 0px) + 18px);
+    right: calc(env(safe-area-inset-right, 0px) + 18px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid rgba(255, 226, 138, 0.42);
+    border-radius: 12px;
+    color: #f4e9c7;
+    background: rgba(7, 24, 18, 0.68);
+    backdrop-filter: blur(5px);
+    pointer-events: none;
+}
+
+.economy-widget__coin {
+    color: #ffd86b;
+    font-size: 24px;
+}
+
+.economy-widget__count {
+    min-width: 18px;
+    font: 900 16px/1 Arial, sans-serif;
+}
+
+.economy-widget__gems {
+    display: flex;
+    gap: 6px;
+    padding-left: 8px;
+    border-left: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.economy-widget__gem {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 18px;
+}
+
+.economy-widget__gem--red { color: #df4d45; }
+.economy-widget__gem--blue { color: #3a89db; }
+.economy-widget__gem--emerald { color: #39a96b; }
+.economy-widget__gem--amber { color: #d6a336; }
+
+.economy-widget__gem-count {
+    color: #f4e9c7;
+    font: 800 13px/1 Arial, sans-serif;
+}
+
+.clue-mini-game {
+    position: fixed;
+    z-index: 8200;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(3, 10, 8, 0.78);
+    backdrop-filter: blur(5px);
+    pointer-events: auto;
+}
+
+.clue-mini-game__card {
+    width: min(500px, calc(100vw - 32px));
+    padding: clamp(22px, 5vw, 34px);
+    border: 3px solid #c5ad75;
+    border-radius: 18px;
+    text-align: center;
+    background: #0b2119;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.66);
+}
+
+.clue-mini-game__title {
+    margin: 0 0 10px;
+    color: #ffe28a;
+    font: 900 clamp(24px, 6vw, 34px)/1 Arial, sans-serif;
+}
+
+.clue-mini-game__instructions,
+.clue-mini-game__sequence {
+    color: #f1ead5;
+}
+
+.clue-mini-game__sequence {
+    min-height: 48px;
+    margin: 18px 0;
+    font: 900 30px/48px Arial, sans-serif;
+}
+
+.clue-mini-game__buttons {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+}
+
+.clue-mini-game__button,
+.clue-mini-game__cancel {
+    min-height: 52px;
+    border: 2px solid rgba(255, 255, 255, 0.62);
+    border-radius: 10px;
+    color: #fff;
+    font: 900 18px/1 Arial, sans-serif;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.clue-mini-game__cancel {
+    width: 100%;
+    margin-top: 18px;
+    border-color: #c5ad75;
+    color: #17283b;
+    background: #c5ad75;
+}
+
+.inventory-fly {
+    position: fixed;
+    z-index: 9000;
+    width: 26px;
+    height: 26px;
+    color: #ffe28a;
+    font-size: 24px;
+    line-height: 26px;
+    text-align: center;
+    pointer-events: none;
+}
+
 .game-over-overlay {
     position: fixed;
     z-index: 8000;
@@ -1557,11 +1787,12 @@ body.theme-christmas .victory-modal__button--primary {
 
 .pre-game {
     position: fixed;
-    z-index: 1200;
+    z-index: 20;
     inset: 0;
     display: grid;
     place-items: center;
-    padding: 24px;
+    box-sizing: border-box;
+    padding: 16px;
     overflow: auto;
     color: #f4e9c7;
     pointer-events: auto;
@@ -1571,18 +1802,23 @@ body.theme-christmas .victory-modal__button--primary {
     position: absolute;
     inset: 0;
     background:
-        radial-gradient(circle at 78% 18%, rgba(255, 215, 138, 0.18), transparent 24%),
-        linear-gradient(145deg, #07152f, #101b34 54%, #59351d);
+        linear-gradient(rgba(2, 8, 10, 0.22), rgba(2, 8, 10, 0.54)),
+        url('assets/bg_jungle.png') center / cover no-repeat;
 }
 
 .pre-game__shell {
     position: relative;
-    width: min(1060px, 100%);
+    box-sizing: border-box;
+    width: min(1120px, calc(100vw - 32px));
+    max-width: min(1120px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
     padding: clamp(22px, 4vw, 42px);
     border: 1px solid rgba(197, 173, 117, 0.55);
     border-radius: 28px;
     background: rgba(12, 25, 28, 0.94);
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.48);
+    overflow-x: hidden;
+    overflow-y: auto;
     pointer-events: auto;
 }
 
@@ -1611,6 +1847,7 @@ body.theme-christmas .victory-modal__button--primary {
 
 .pre-game__card {
     display: grid;
+    min-width: 0;
     min-height: 260px;
     padding: 25px 22px;
     border: 2px solid transparent;
@@ -1663,12 +1900,14 @@ body.theme-christmas .victory-modal__button--primary {
     margin-top: 10px;
     color: #d7dfd2;
     font: 15px/1.45 Arial, sans-serif;
+    overflow-wrap: anywhere;
 }
 
 .pre-game__footer {
     display: flex;
     align-items: end;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 24px;
     margin-top: 28px;
 }
@@ -1689,10 +1928,12 @@ body.theme-christmas .victory-modal__button--primary {
 .pre-game__actions {
     display: flex;
     gap: 10px;
+    flex-wrap: wrap;
 }
 
 .pre-game__gender-button,
 .pre-game__button {
+    min-width: 0;
     min-height: 46px;
     padding: 10px 18px;
     border: 2px solid #c5ad75;
@@ -1916,6 +2157,42 @@ body.theme-christmas .victory-modal__button--primary {
     font: 700 19px/1.25 Arial, sans-serif;
 }
 
+.settings-modal__music-label {
+    margin: 0 0 10px;
+    color: #f4e9c7;
+    font: 700 19px/1.25 "Noto Sans KR", "Noto Sans JP", Arial, sans-serif;
+}
+
+.settings-modal__music-controls {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 22px;
+}
+
+.settings-modal__mute {
+    display: grid;
+    width: 46px;
+    height: 46px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid #c5ad75;
+    border-radius: 8px;
+    color: #fff2d6;
+    font: 22px/1 "Noto Sans KR", "Noto Sans JP", Arial, sans-serif;
+    background: #30463a;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.settings-modal__volume {
+    width: 100%;
+    accent-color: #e5b64f;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
 .settings-modal__languages {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1928,11 +2205,31 @@ body.theme-christmas .victory-modal__button--primary {
     border: 1px solid #c5ad75;
     border-radius: 7px;
     color: #f1ead5;
-    font: 15px/1.2 Arial, sans-serif;
+    font: 15px/1.2 "Noto Sans KR", "Noto Sans JP", Arial, sans-serif;
     background: #30463a;
     cursor: pointer;
     pointer-events: auto;
     touch-action: manipulation;
+}
+
+.game-modal,
+.pre-game,
+.multiplayer-lobby,
+.economy-widget,
+.clue-mini-game,
+.main-menu-actions,
+.hud-controls {
+    font-family: "Noto Sans KR", "Noto Sans JP", Arial, sans-serif;
+    overflow-wrap: break-word;
+}
+
+.game-modal button,
+.game-modal input,
+.pre-game button,
+.pre-game input,
+.multiplayer-lobby button,
+.multiplayer-lobby input {
+    font-family: "Noto Sans KR", "Noto Sans JP", Arial, sans-serif;
 }
 
 .settings-modal__language-option:hover,
@@ -2070,8 +2367,8 @@ body.theme-christmas .main-menu-actions__button--secondary:active {
     }
 
     .main-menu-actions__title {
-        margin-bottom: 12px;
-        font-size: clamp(26px, 8vh, 38px);
+        max-height: 90px;
+        margin-bottom: 10px;
     }
 
     .main-menu-actions__buttons {
@@ -2086,7 +2383,7 @@ body.theme-christmas .main-menu-actions__button--secondary:active {
     .theme-toggle {
         top: calc(env(safe-area-inset-top, 0px) + 8px);
         right: calc(env(safe-area-inset-right, 0px) + 10px);
-        z-index: 1500;
+        z-index: 50;
     }
 
     .main-menu-version {

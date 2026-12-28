@@ -1,9 +1,18 @@
 import { getLanguage, Language, setLanguage, t } from './i18n';
+import {
+    getMusicVolume,
+    getSfxVolume,
+    setMusicVolume,
+    setSfxVolume,
+    toggleMusicMute,
+    toggleSfxMute
+} from './soundManager';
 
 type LanguageOption = {
     language: Language;
     label: 'settings.english' | 'settings.bulgarian' | 'settings.italian' |
-        'settings.greek' | 'settings.german' | 'settings.french';
+        'settings.greek' | 'settings.german' | 'settings.french' |
+        'settings.korean' | 'settings.japanese';
 };
 
 const languageOptions: LanguageOption[] = [
@@ -12,7 +21,9 @@ const languageOptions: LanguageOption[] = [
     { language: 'it', label: 'settings.italian' },
     { language: 'el', label: 'settings.greek' },
     { language: 'de', label: 'settings.german' },
-    { language: 'fr', label: 'settings.french' }
+    { language: 'fr', label: 'settings.french' },
+    { language: 'ko', label: 'settings.korean' },
+    { language: 'ja', label: 'settings.japanese' }
 ];
 
 export type ModalController = {
@@ -39,6 +50,60 @@ export function createSettingsModal (
     const options = document.createElement('div');
     options.className = 'settings-modal__languages';
     const closeButton = createButton('game-modal__button game-modal__button--secondary', '', '', () => close());
+    const musicLabel = document.createElement('h3');
+    musicLabel.className = 'settings-modal__music-label';
+    const musicControls = document.createElement('div');
+    musicControls.className = 'settings-modal__music-controls';
+    const muteButton = createButton(
+        'settings-modal__mute',
+        '🔊',
+        '',
+        () =>
+        {
+            toggleMusicMute();
+            refreshMusicControls();
+        }
+    );
+    const volumeSlider = document.createElement('input');
+    volumeSlider.type = 'range';
+    volumeSlider.className = 'settings-modal__volume';
+    volumeSlider.min = '0';
+    volumeSlider.max = '1';
+    volumeSlider.step = '0.01';
+    volumeSlider.value = String(getMusicVolume());
+    volumeSlider.setAttribute('aria-label', t('settings.musicVolume'));
+    volumeSlider.addEventListener('input', () =>
+    {
+        setMusicVolume(Number(volumeSlider.value));
+        refreshMusicControls();
+    });
+    const sfxLabel = document.createElement('h3');
+    sfxLabel.className = 'settings-modal__music-label';
+    const sfxControls = document.createElement('div');
+    sfxControls.className = 'settings-modal__music-controls';
+    const sfxMuteButton = createButton(
+        'settings-modal__mute',
+        '🔊',
+        '',
+        () =>
+        {
+            toggleSfxMute();
+            refreshSfxControls();
+        }
+    );
+    const sfxSlider = document.createElement('input');
+    sfxSlider.type = 'range';
+    sfxSlider.className = 'settings-modal__volume';
+    sfxSlider.min = '0';
+    sfxSlider.max = '1';
+    sfxSlider.step = '0.01';
+    sfxSlider.value = String(getSfxVolume());
+    sfxSlider.setAttribute('aria-label', t('settings.sfxVolume'));
+    sfxSlider.addEventListener('input', () =>
+    {
+        setSfxVolume(Number(sfxSlider.value));
+        refreshSfxControls();
+    });
 
     title.textContent = t('settings.title');
     controls.textContent = deviceMode === 'mobile'
@@ -66,7 +131,12 @@ export function createSettingsModal (
 
     closeButton.textContent = t('settings.close');
     closeButton.setAttribute('aria-label', t('settings.close'));
-    card.append(closeX, title, controls, languageLabel, options, closeButton);
+    card.append(
+        closeX, title, controls,
+        musicLabel, musicControls,
+        sfxLabel, sfxControls,
+        languageLabel, options, closeButton
+    );
     overlay.append(card);
 
     let closed = false;
@@ -88,6 +158,10 @@ export function createSettingsModal (
     document.body.append(overlay);
     closeButton.focus();
     refreshLabels();
+    musicControls.append(muteButton, volumeSlider);
+    sfxControls.append(sfxMuteButton, sfxSlider);
+    refreshMusicControls();
+    refreshSfxControls();
 
     function refreshLabels ()
     {
@@ -96,6 +170,8 @@ export function createSettingsModal (
             ? t('settings.controlsMobile')
             : t('settings.controlsPc');
         languageLabel.textContent = t('settings.language');
+        musicLabel.textContent = t('settings.musicVolume');
+        sfxLabel.textContent = t('settings.sfxVolume');
         closeX.setAttribute('aria-label', t('settings.close'));
         closeButton.textContent = t('settings.close');
         closeButton.setAttribute('aria-label', t('settings.close'));
@@ -104,6 +180,30 @@ export function createSettingsModal (
             button.textContent = t(languageOptions[index].label);
             button.setAttribute('aria-pressed', String(getLanguage() === languageOptions[index].language));
         });
+        refreshMusicControls();
+        refreshSfxControls();
+    }
+
+    function refreshSfxControls ()
+    {
+        const volume = getSfxVolume();
+        sfxSlider.value = String(volume);
+        sfxSlider.setAttribute('aria-label', t('settings.sfxVolume'));
+        sfxMuteButton.textContent = volume > 0 ? '🔊' : '🔇';
+        const label = volume > 0 ? t('settings.muteSfx') : t('settings.restoreSfx');
+        sfxMuteButton.setAttribute('aria-label', label);
+        sfxMuteButton.title = label;
+    }
+
+    function refreshMusicControls ()
+    {
+        const volume = getMusicVolume();
+        volumeSlider.value = String(volume);
+        volumeSlider.setAttribute('aria-label', t('settings.musicVolume'));
+        muteButton.textContent = volume > 0 ? '🔊' : '🔇';
+        const label = volume > 0 ? t('settings.mute') : t('settings.restore');
+        muteButton.setAttribute('aria-label', label);
+        muteButton.title = label;
     }
 
     function close ()

@@ -17,6 +17,12 @@ export function setTheme (theme: Theme)
         window.localStorage.setItem(storageKey, theme);
     }
     applyTheme(theme);
+    if (typeof window !== 'undefined')
+    {
+        window.dispatchEvent(new CustomEvent('treasurehunt-theme-change', {
+            detail: { theme }
+        }));
+    }
 }
 
 export function applyTheme (theme: Theme)

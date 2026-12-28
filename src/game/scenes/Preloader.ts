@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { Scene } from 'phaser';
+import { AUDIO_REGISTRY } from '../../audioConfig';
 
 export class Preloader extends Scene
 {
@@ -80,53 +81,38 @@ export class Preloader extends Scene
 
     private async loadOptionalAudio ()
     {
-        const audioFiles = [
-            'ui_click',
-            'footstep',
-            'clue_pickup',
-            'map_open',
-            'trap_hit',
-            'player_death',
-            'victory',
-            'bg_jungle',
-            'hard_enter',
-            'hard_trap_hit',
-            'hard_ambient',
-            'xmas_ambient',
-            'xmas_gift_open'
-        ];
-
-        const available: string[] = [];
-        await Promise.all(audioFiles.map(async key =>
+        const entries = [...new Set(Object.values(AUDIO_REGISTRY))];
+        const available = await Promise.all(entries.map(async entry =>
         {
             try
             {
-                const response = await fetch(`assets/sounds/${key}.mp3`, {
+                const response = await fetch(entry.path, {
                     method: 'HEAD',
                     cache: 'no-store'
                 });
                 const contentType = response.headers.get('content-type') || '';
                 if (response.ok && contentType.includes('audio'))
                 {
-                    available.push(key);
+                    return entry;
                 }
             }
             catch
             {
                 // Optional MP3s are allowed to be absent.
             }
+            return undefined;
         }));
 
-        if (available.length === 0)
+        const availableEntries = available.filter(entry => entry !== undefined);
+        if (availableEntries.length === 0)
         {
             this.scene.start('MainMenu');
             return;
         }
 
-        available.forEach(key =>
+        availableEntries.forEach(entry =>
         {
-            // TODO: Place <filename>.mp3 in assets/sounds/.
-            this.load.audio(key, `sounds/${key}.mp3`);
+            this.load.audio(entry.key, entry.path.replace(/^assets\//, ''));
         });
         this.load.once('complete', () => this.scene.start('MainMenu'));
         this.load.start();

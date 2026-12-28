@@ -2,9 +2,24 @@ import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 import { localizeServerMessage, t } from '../i18n';
 import { createGameHudControls, GameHudControls } from '../gameHud';
-import { playOptionalSound } from '../soundManager';
+import {
+    playLoopingSfx,
+    playOptionalSound,
+    playSceneMusic,
+    stopLoopingSfx,
+    stopSceneMusic
+} from '../soundManager';
 import { applyTheme, getTheme } from '../theme';
 import { detectDeviceMode } from '../deviceMode';
+import {
+    animateInventoryPickup,
+    createEconomyWidget,
+    EconomyWidget,
+    GemKind,
+    loadRunEconomy,
+    openSequenceMiniGame,
+    saveRunEconomy
+} from '../progression';
 import {
     createLeaveConfirmationModal,
     createSettingsModal,
@@ -38,6 +53,10 @@ type MultiplayerMessage = {
     timestamp?: string;
     summary?: string;
     character?: 'male' | 'female';
+    coins?: number;
+    gems?: number;
+    mapUnlocked?: boolean;
+    instance?: 'main' | 'interior';
 };
 
 function withSeededRandom<T> (seed: number, callback: () => T): T
@@ -110,6 +129,7 @@ export class Game extends Phaser.Scene
     joystickThumb?: Phaser.GameObjects.Arc;
     actionButton?: Phaser.GameObjects.Container;
     gameHud?: GameHudControls;
+    economyWidget?: EconomyWidget;
     settingsModal?: SettingsModal;
     leaveModal?: ModalController;
     gameModalOpen = false;
@@ -131,6 +151,7 @@ export class Game extends Phaser.Scene
         username: string;
         hintsFound: number;
         character: 'male' | 'female';
+        instance: 'main' | 'interior';
     }>();
     networkChat: string[] = [];
     networkChatMessages?: Phaser.GameObjects.DOMElement;
@@ -158,9 +179,25 @@ export class Game extends Phaser.Scene
     clueOverlayOpen = false;
     clueOverlayTitle?: Phaser.GameObjects.Text;
     clueOverlayText?: Phaser.GameObjects.Text;
+    clueMapLockText?: Phaser.GameObjects.Text;
+    mapOverlayLockText?: Phaser.GameObjects.Text;
+    mapUnlockButton?: HTMLButtonElement;
+    clueMiniGameOverlay?: HTMLDivElement;
     gameOverOverlay?: HTMLDivElement;
     playerFacing = 0;
     lastFootstepAt = 0;
+    themeChangeHandler?: (event: Event) => void;
+    coins = 0;
+    gemCounts: Record<GemKind, number> = { red: 0, blue: 0, emerald: 0, amber: 0 };
+    gemCollected = 0;
+    gemTarget = 10;
+    mapUnlocked = false;
+    mapUnlockCost = 10;
+    interiorActive = false;
+    mainMapPosition = { x: 0, y: 0 };
+    portalPosition = { x: 0, y: 0 };
+    interiorStart = { x: 0, y: 0 };
+    interiorExitPosition = { x: 0, y: 0 };
 
     constructor ()
     {
@@ -170,6 +207,7 @@ export class Game extends Phaser.Scene
     create ()
     {
         applyTheme(getTheme());
+        stopSceneMusic();
         this.christmasMode = getTheme() === 'christmas';
         this.isMultiplayer = this.registry.get('gameMode') === 'multi';
         this.multiplayerMatch = this.isMultiplayer
@@ -196,11 +234,12 @@ export class Game extends Phaser.Scene
                 : 'normal';
             if (this.difficulty === 'easy')
             {
-                this.mapWidth = 3072;
-                this.mapHeight = 2304;
+                this.mapWidth = 3456;
+                this.mapHeight = 2592;
                 this.riverWidth = 190;
                 this.totalHints = 4;
                 this.lives = 5;
+                this.gemTarget = 5;
             }
             else if (this.difficulty === 'hard')
             {
@@ -209,18 +248,31 @@ export class Game extends Phaser.Scene
                 this.riverWidth = 0;
                 this.totalHints = 12;
                 this.lives = 2;
+                this.gemTarget = 25;
             }
             else
             {
-                this.mapWidth = 3456;
-                this.mapHeight = 2592;
+                this.mapWidth = 3840;
+                this.mapHeight = 2880;
                 this.riverWidth = 190;
                 this.totalHints = 7;
                 this.lives = 3;
+                this.gemTarget = 10;
             }
             this.playerStart = { x: 480, y: 1900 };
         }
         this.hintsFound = 0;
+        this.coins = 0;
+        this.gemCounts = { red: 0, blue: 0, emerald: 0, amber: 0 };
+        this.gemCollected = 0;
+        this.mapUnlocked = false;
+        this.interiorActive = false;
+        if (!this.isMultiplayer)
+        {
+            const economy = loadRunEconomy();
+            this.coins = economy.coins;
+            this.mapUnlocked = economy.mapUnlocked;
+        }
         if (this.isMultiplayer) this.lives = 5;
         this.invulnerable = false;
         this.remotePlayers.clear();
@@ -232,6 +284,14 @@ export class Game extends Phaser.Scene
         this.gameStarted = false;
         this.gameComplete = false;
         this.camera = this.cameras.main;
+        this.themeChangeHandler = event =>
+        {
+            const theme = (event as CustomEvent<{ theme?: string }>).detail?.theme;
+            if (theme !== 'christmas' && theme !== 'jungle') return;
+            this.christmasMode = theme === 'christmas';
+            playSceneMusic(this, 'ingame', this.christmasMode);
+        };
+        window.addEventListener('treasurehunt-theme-change', this.themeChangeHandler);
         this.camera.setBackgroundColor(0x3d6b4a);
 
         this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight);
@@ -253,9 +313,10 @@ export class Game extends Phaser.Scene
         this.createTraps();
         this.createPlayer();
         this.createHud();
-        playOptionalSound(this, this.christmasMode
-            ? 'xmas_ambient'
-            : this.difficulty === 'hard' ? 'hard_ambient' : 'bg_jungle', true);
+        this.economyWidget = createEconomyWidget();
+        this.refreshEconomyWidget();
+        playOptionalSound(this, 'MAP_UNLOCK_COINS');
+        playSceneMusic(this, 'ingame', this.christmasMode);
         if (this.difficulty === 'hard') playOptionalSound(this, 'hard_enter');
         if (this.isMultiplayer)
         {
@@ -279,6 +340,13 @@ export class Game extends Phaser.Scene
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
         {
+            stopSceneMusic();
+            stopLoopingSfx();
+            if (this.themeChangeHandler)
+            {
+                window.removeEventListener('treasurehunt-theme-change', this.themeChangeHandler);
+                this.themeChangeHandler = undefined;
+            }
             this.scale.off('resize', this.handleResize, this);
             this.input.off('pointerdown', this.handleTouchPointerDown, this);
             this.input.off('pointermove', this.handleTouchPointerMove, this);
@@ -293,6 +361,10 @@ export class Game extends Phaser.Scene
             this.leaveModal?.close();
             this.gameHud?.destroy();
             this.gameHud = undefined;
+            this.economyWidget?.destroy();
+            this.economyWidget = undefined;
+            this.clueMiniGameOverlay?.remove();
+            this.mapUnlockButton?.remove();
             this.multiplayerSocket?.removeEventListener('message', this.networkMessageHandler!);
             this.multiplayerSocket?.close();
             if (this.chatOutsidePointerHandler)
@@ -348,6 +420,7 @@ export class Game extends Phaser.Scene
         if (this.christmasMode)
         {
             this.createChristmasTextures();
+            this.createProgressionTextures();
             return;
         }
         ['treasure', 'final-treasure', 'tree', 'rock', 'crashed-plane',
@@ -479,6 +552,70 @@ export class Game extends Phaser.Scene
             {
                 this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
             }
+        });
+        this.createProgressionTextures();
+    }
+
+    createProgressionTextures ()
+    {
+        ['locked-clue', 'coin', 'portal', 'gem-red', 'gem-blue', 'gem-emerald', 'gem-amber']
+            .forEach(key =>
+            {
+                if (this.textures.exists(key)) this.textures.remove(key);
+            });
+
+        const locked = this.add.graphics();
+        locked.fillStyle(0x3a2e22);
+        locked.fillRoundedRect(4, 10, 24, 18, 4);
+        locked.lineStyle(4, 0xe0b75d);
+        locked.beginPath();
+        locked.arc(16, 10, 8, Math.PI, 0);
+        locked.strokePath();
+        locked.fillStyle(0xe0b75d);
+        locked.fillCircle(16, 19, 3);
+        locked.generateTexture('locked-clue', 32, 32);
+        locked.destroy();
+
+        const coin = this.add.graphics();
+        coin.fillStyle(0xb97925);
+        coin.fillCircle(16, 16, 13);
+        coin.fillStyle(0xffdf73);
+        coin.fillCircle(16, 16, 9);
+        coin.lineStyle(2, 0xb97925);
+        coin.lineBetween(16, 8, 16, 24);
+        coin.generateTexture('coin', 32, 32);
+        coin.destroy();
+
+        const portal = this.add.graphics();
+        portal.fillStyle(0x1d3a35);
+        portal.fillCircle(32, 32, 29);
+        portal.fillStyle(0x6fdbca, 0.78);
+        portal.fillCircle(32, 32, 21);
+        portal.fillStyle(0xd8fff7, 0.58);
+        portal.fillCircle(32, 32, 11);
+        portal.generateTexture('portal', 64, 64);
+        portal.destroy();
+
+        const gemColors: Array<[GemKind, number]> = [
+            ['red', 0xd94b45],
+            ['blue', 0x3d80d9],
+            ['emerald', 0x32b06c],
+            ['amber', 0xd79a35]
+        ];
+        gemColors.forEach(([kind, color]) =>
+        {
+            const gem = this.add.graphics();
+            gem.fillStyle(0x172a25);
+            gem.fillCircle(16, 16, 13);
+            gem.fillStyle(color);
+            gem.fillTriangle(16, 3, 27, 10, 16, 25);
+            gem.fillTriangle(16, 3, 16, 25, 5, 10);
+            gem.fillTriangle(5, 10, 16, 25, 9, 25);
+            gem.fillTriangle(27, 10, 23, 25, 16, 25);
+            gem.fillStyle(0xffffff, 0.48);
+            gem.fillTriangle(16, 5, 20, 11, 13, 11);
+            gem.generateTexture(`gem-${kind}`, 32, 32);
+            gem.destroy();
         });
     }
 
@@ -743,6 +880,12 @@ export class Game extends Phaser.Scene
             ? 0xe3edf0
             : this.isMultiplayer ? 0x31553a : 0x31593b);
         map.fillRect(0, 0, this.mapWidth, this.mapHeight);
+        map.fillStyle(0x172724);
+        map.fillRect(this.mapWidth - 850, this.mapHeight - 700, 800, 650);
+        map.fillStyle(0x344d43);
+        map.fillRect(this.mapWidth - 820, this.mapHeight - 670, 740, 590);
+        map.lineStyle(8, 0xb59a63, 0.72);
+        map.strokeRect(this.mapWidth - 820, this.mapHeight - 670, 740, 590);
 
         for (let y = 0; y < this.mapHeight; y += 64)
         {
@@ -1239,6 +1382,9 @@ export class Game extends Phaser.Scene
             this.finalTreasurePosition = this.clueRoute[this.totalHints].position;
         }
         this.revealHint(0);
+        this.createEconomyCollectibles();
+        this.createPortal();
+        this.createInteriorGems();
     }
 
     createTraps ()
@@ -1268,8 +1414,9 @@ export class Game extends Phaser.Scene
         const position = this.hintPositions[index];
         if (!position) return;
 
-        const hint = this.collectibles.create(position.x, position.y, 'treasure') as Phaser.Physics.Arcade.Sprite;
+        const hint = this.collectibles.create(position.x, position.y, 'locked-clue') as Phaser.Physics.Arcade.Sprite;
         hint.setData('type', 'hint');
+        hint.setData('locked', true);
         hint.setDepth(position.y);
         hint.refreshBody();
 
@@ -1281,6 +1428,119 @@ export class Game extends Phaser.Scene
             repeat: -1,
             ease: 'Sine.easeInOut'
         });
+    }
+
+    createEconomyCollectibles ()
+    {
+        const occupied = this.hintPositions.slice();
+        const gemKinds: GemKind[] = ['red', 'blue', 'emerald', 'amber'];
+        const mainGemCount = Math.max(0, this.gemTarget - 3);
+        for (let index = 0; index < mainGemCount; index++)
+        {
+            const kind = gemKinds[index % gemKinds.length];
+            this.createRandomEconomyCollectible(
+                `gem-${kind}`,
+                'gem',
+                { kind, value: this.getGemValue(kind) },
+                occupied
+            );
+        }
+
+        for (let index = 0; index < 12; index++)
+        {
+            this.createRandomEconomyCollectible('coin', 'coin', { value: 1 }, occupied);
+        }
+    }
+
+    createRandomEconomyCollectible (
+        texture: string,
+        type: 'gem' | 'coin',
+        data: { kind?: GemKind; value: number },
+        occupied: Array<{ x: number; y: number }>
+    )
+    {
+        let position = this.randomLandPosition();
+        for (let attempt = 0; attempt < 420; attempt++)
+        {
+            position = this.randomLandPosition();
+            const tooClose = occupied.some(site =>
+                Phaser.Math.Distance.Between(position.x, position.y, site.x, site.y) < 110
+            ) || Phaser.Math.Distance.Between(
+                position.x, position.y, this.playerStart.x, this.playerStart.y
+            ) < 180;
+            if (!tooClose) break;
+        }
+        occupied.push(position);
+        const collectible = this.collectibles.create(position.x, position.y, texture) as Phaser.Physics.Arcade.Sprite;
+        collectible.setData('type', type);
+        collectible.setData('value', data.value);
+        if (data.kind) collectible.setData('kind', data.kind);
+        collectible.setDisplaySize(type === 'gem' ? 38 : 34, type === 'gem' ? 38 : 34);
+        collectible.setDepth(position.y);
+        collectible.refreshBody();
+        this.tweens.add({
+            targets: collectible,
+            y: position.y - 8,
+            duration: 700,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+    }
+
+    createPortal ()
+    {
+        this.portalPosition = { x: Math.min(this.mapWidth - 180, 240), y: 240 };
+        this.interiorStart = {
+            x: this.mapWidth - 760,
+            y: this.mapHeight - 610
+        };
+        this.interiorExitPosition = {
+            x: this.mapWidth - 185,
+            y: this.mapHeight - 145
+        };
+
+        const mainPortal = this.collectibles.create(
+            this.portalPosition.x, this.portalPosition.y, 'portal'
+        ) as Phaser.Physics.Arcade.Sprite;
+        mainPortal.setData('type', 'portal');
+        mainPortal.setData('portalAction', 'enter');
+        mainPortal.setDisplaySize(72, 72);
+        mainPortal.setDepth(this.portalPosition.y);
+        mainPortal.refreshBody();
+
+        const exitPortal = this.collectibles.create(
+            this.interiorExitPosition.x, this.interiorExitPosition.y, 'portal'
+        ) as Phaser.Physics.Arcade.Sprite;
+        exitPortal.setData('type', 'portal');
+        exitPortal.setData('portalAction', 'exit');
+        exitPortal.setDisplaySize(72, 72);
+        exitPortal.setDepth(this.interiorExitPosition.y);
+        exitPortal.refreshBody();
+    }
+
+    createInteriorGems ()
+    {
+        const kinds: GemKind[] = ['red', 'blue', 'emerald'];
+        kinds.forEach((kind, index) =>
+        {
+            const position = {
+                x: this.interiorStart.x + 120 + index * 150,
+                y: this.interiorStart.y + 170 + (index % 2) * 120
+            };
+            const gem = this.collectibles.create(position.x, position.y, `gem-${kind}`) as Phaser.Physics.Arcade.Sprite;
+            gem.setData('type', 'gem');
+            gem.setData('kind', kind);
+            gem.setData('value', this.getGemValue(kind));
+            gem.setDisplaySize(38, 38);
+            gem.setDepth(position.y);
+            gem.refreshBody();
+        });
+    }
+
+    getGemValue (kind: GemKind)
+    {
+        return kind === 'red' ? 1 : kind === 'blue' ? 2 : kind === 'emerald' ? 3 : 4;
     }
 
     revealFinalTreasure ()
@@ -1651,6 +1911,7 @@ export class Game extends Phaser.Scene
     handleStartKey (event: KeyboardEvent)
     {
         if (this.gameModalOpen) return;
+        playOptionalSound(this, 'MODAL_OPEN');
         if (![
             'KeyW', 'KeyA', 'KeyS', 'KeyD',
             'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
@@ -1747,6 +2008,7 @@ export class Game extends Phaser.Scene
         const mapDisplayWidth = fullMap ? 760 : 540;
         const mapDisplayHeight = mapDisplayWidth * this.mapHeight / this.mapWidth;
         this.closeClueOverlay();
+        stopLoopingSfx();
         const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
         container.add(this.add.rectangle(0, 0, width, height, 0x071812, 0.97)
             .setStrokeStyle(4, 0xc5ad75));
@@ -1760,6 +2022,15 @@ export class Game extends Phaser.Scene
         container.add(this.add.image(0, 10, 'island-map')
             .setDisplaySize(mapDisplayWidth, mapDisplayHeight)
             .setAlpha(0.92));
+        this.mapOverlayLockText = this.add.text(0, 10, t('game.mapLocked'), {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '28px',
+            color: '#ffe28a',
+            align: 'center',
+            backgroundColor: '#071812cc',
+            padding: { x: 18, y: 12 }
+        }).setOrigin(0.5).setVisible(!this.mapUnlocked);
+        container.add(this.mapOverlayLockText);
 
         const playerX = (this.player.x / this.mapWidth) * mapDisplayWidth - mapDisplayWidth / 2;
         const playerY = (this.player.y / this.mapHeight) * mapDisplayHeight - mapDisplayHeight / 2 + 10;
@@ -1777,6 +2048,7 @@ export class Game extends Phaser.Scene
         playOptionalSound(this, 'map_open');
         this.player.setVelocity(0, 0);
         this.createMapCloseButton();
+        if (!this.mapUnlocked) this.createMapUnlockButton();
         this.layoutUi(this.scale.width, this.scale.height);
     }
 
@@ -1799,13 +2071,57 @@ export class Game extends Phaser.Scene
         this.mapCloseButton = button;
     }
 
+    createMapUnlockButton ()
+    {
+        this.mapUnlockButton?.remove();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'map-unlock-button';
+        button.textContent = t('game.unlockMap', { cost: this.mapUnlockCost });
+        button.addEventListener('pointerdown', event => event.stopPropagation());
+        button.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            this.unlockMapWithCoins();
+        });
+        document.body.append(button);
+        this.mapUnlockButton = button;
+    }
+
+    unlockMapWithCoins ()
+    {
+        if (this.mapUnlocked) return;
+        if (this.coins < this.mapUnlockCost)
+        {
+            this.showMessage(t('game.notEnoughCoins'), '#ff9b83');
+            return;
+        }
+        this.coins -= this.mapUnlockCost;
+        this.mapUnlocked = true;
+        this.mapOverlayLockText?.setVisible(false);
+        this.clueMapLockText?.setVisible(false);
+        this.mapUnlockButton?.remove();
+        this.mapUnlockButton = undefined;
+        this.refreshEconomyWidget();
+        if (!this.isMultiplayer)
+        {
+            saveRunEconomy({ coins: this.coins, mapUnlocked: this.mapUnlocked });
+        }
+        this.syncEconomy();
+    }
+
     closeMapOverlay ()
     {
         this.mapOverlay?.destroy();
+        playOptionalSound(this, 'MODAL_CLOSE');
         this.mapOverlay = undefined;
         this.mapOverlayOpen = false;
         this.mapCloseButton?.remove();
         this.mapCloseButton = undefined;
+        this.mapUnlockButton?.remove();
+        this.mapUnlockButton = undefined;
+        this.mapOverlayLockText = undefined;
         this.game.canvas.focus();
     }
 
@@ -1836,6 +2152,7 @@ export class Game extends Phaser.Scene
             return;
         }
         this.closeMapOverlay();
+        stopLoopingSfx();
         const target = this.hintsFound < this.totalHints
             ? this.clueRoute[this.hintsFound].position
             : this.finalTreasurePosition;
@@ -1844,7 +2161,7 @@ export class Game extends Phaser.Scene
             : t('game.finalRiddle');
         const width = 860;
         const height = 650;
-        const mapWidth = 760;
+        const mapWidth = 620;
         const mapHeight = mapWidth * this.mapHeight / this.mapWidth;
         const container = this.add.container(this.scale.width / 2, this.scale.height / 2);
         container.add(this.add.rectangle(0, 0, width, height, 0x071812, 0.97)
@@ -1859,6 +2176,15 @@ export class Game extends Phaser.Scene
         container.add(this.add.image(0, -40, 'island-map')
             .setDisplaySize(mapWidth, mapHeight)
             .setAlpha(0.92));
+        this.clueMapLockText = this.add.text(0, -40, t('game.mapLocked'), {
+            fontFamily: 'Arial Black, sans-serif',
+            fontSize: '26px',
+            color: '#ffe28a',
+            align: 'center',
+            backgroundColor: '#071812cc',
+            padding: { x: 16, y: 10 }
+        }).setOrigin(0.5).setVisible(!this.mapUnlocked);
+        container.add(this.clueMapLockText);
         const targetX = (target.x / this.mapWidth) * mapWidth - mapWidth / 2;
         const targetY = (target.y / this.mapHeight) * mapHeight - mapHeight / 2 - 40;
         container.add(this.add.triangle(targetX, targetY, 0, -18, 14, 13, -14, 13, 0xffdc78)
@@ -1878,6 +2204,7 @@ export class Game extends Phaser.Scene
         this.clueOverlayOpen = true;
         playOptionalSound(this, 'map_open');
         this.createClueCloseButton();
+        if (!this.mapUnlocked) this.createMapUnlockButton();
         this.layoutUi(this.scale.width, this.scale.height);
     }
 
@@ -1902,12 +2229,16 @@ export class Game extends Phaser.Scene
     closeClueOverlay ()
     {
         this.clueOverlay?.destroy();
+        playOptionalSound(this, 'MODAL_CLOSE');
         this.clueOverlay = undefined;
         this.clueOverlayOpen = false;
         this.clueOverlayTitle = undefined;
         this.clueOverlayText = undefined;
+        this.clueMapLockText = undefined;
         this.clueCloseButton?.remove();
         this.clueCloseButton = undefined;
+        this.mapUnlockButton?.remove();
+        this.mapUnlockButton = undefined;
     }
 
     isChatInputFocused ()
@@ -1944,6 +2275,7 @@ export class Game extends Phaser.Scene
     {
         if (this.gameModalOpen) return;
         this.pauseForModal();
+        playOptionalSound(this, 'CLUE_LOCKED_INTERACT');
         this.settingsModal = createSettingsModal(
             this.deviceMode,
             () =>
@@ -1953,6 +2285,7 @@ export class Game extends Phaser.Scene
             },
             () =>
             {
+                playOptionalSound(this, 'MODAL_CLOSE');
                 this.settingsModal = undefined;
                 this.gameModalOpen = false;
                 this.game.canvas.focus();
@@ -2013,6 +2346,7 @@ export class Game extends Phaser.Scene
     pauseForModal ()
     {
         this.gameModalOpen = true;
+        stopLoopingSfx();
         this.releaseChatFocus();
         this.player.setVelocity(0, 0);
         this.joystickVector = { x: 0, y: 0 };
@@ -2056,6 +2390,7 @@ export class Game extends Phaser.Scene
                     : t('game.mapOverview'));
             }
             if (this.mapCloseButton) this.mapCloseButton.textContent = t('game.closeMap');
+            this.mapOverlayLockText?.setText(t('game.mapLocked'));
         }
         if (this.clueOverlayOpen)
         {
@@ -2064,6 +2399,11 @@ export class Game extends Phaser.Scene
                 ? this.getClueText(this.clueRoute[this.hintsFound])
                 : t('game.finalRiddle'));
             if (this.clueCloseButton) this.clueCloseButton.textContent = t('game.closeClue');
+            this.clueMapLockText?.setText(t('game.mapLocked'));
+        }
+        if (this.mapUnlockButton)
+        {
+            this.mapUnlockButton.textContent = t('game.unlockMap', { cost: this.mapUnlockCost });
         }
         const waypointTitle = this.waypointOverlay?.getAt(1);
         if (waypointTitle instanceof Phaser.GameObjects.Text)
@@ -2272,9 +2612,17 @@ export class Game extends Phaser.Scene
         this.nearbyCollectible = nearest;
         if (nearest)
         {
+            const type = nearest.getData('type') as string;
+            const prompt = type === 'portal'
+                ? nearest.getData('portalAction') === 'exit'
+                    ? t('game.portalExit')
+                    : t('game.portalEnter')
+                : type === 'hint'
+                    ? t('game.unlockClue')
+                    : t('game.collectPc');
             this.interactionPrompt.setText(this.deviceMode === 'pc'
-                ? t('game.collectPc')
-                : t('game.collectMobile'));
+                ? prompt
+                : prompt);
             this.interactionPrompt.setPosition(nearest.x, nearest.y - 44).setVisible(true);
         }
         else
@@ -2293,41 +2641,58 @@ export class Game extends Phaser.Scene
     {
         if (!collectible.active || this.gameComplete) return;
 
-        collectible.disableBody(true, true);
-
-        if (collectible.getData('type') === 'hint')
+        const type = collectible.getData('type') as string;
+        if (type === 'hint')
         {
-            this.hintsFound++;
-            this.hintCounter.setText(t('game.hints', { found: this.hintsFound, total: this.totalHints }));
+            this.openClueMiniGame(collectible);
+            return;
+        }
 
-            if (this.hintsFound < this.hintPositions.length)
+        if (type === 'portal')
+        {
+            if (collectible.getData('portalAction') === 'exit')
             {
-                const nextRiddle = this.getClueText(this.clueRoute[this.hintsFound]);
-                this.revealHint(this.hintsFound);
-                this.hintStatus.setText(nextRiddle);
-                this.showMessage(t('game.newRiddle'), '#ffe28a');
-                this.showWaypoint(this.clueRoute[this.hintsFound].position);
+                this.exitInterior();
             }
             else
             {
-                this.revealFinalTreasure();
-                this.hintStatus.setText(this.isMultiplayer
-                    ? t('game.finalRiddle')
-                    : this.getClueText(this.clueRoute[this.hintsFound]));
-                this.showMessage(t('game.finalRiddleRevealed'), '#ffe28a');
-                this.showWaypoint(this.finalTreasurePosition);
+                this.enterInterior();
             }
+            return;
+        }
 
-            playOptionalSound(this, 'clue_pickup');
+        collectible.disableBody(true, true);
+        if (type === 'coin')
+        {
+            this.awardCoins(1);
+            this.showMessage(`+1 ${t('game.coins')}`, '#ffe28a');
+            playOptionalSound(this, 'COIN_COLLECT');
+            return;
+        }
+        if (type === 'gem')
+        {
+            const kind = collectible.getData('kind') as GemKind;
+            const value = Number(collectible.getData('value')) || 1;
+            if (kind in this.gemCounts)
+            {
+                this.gemCounts[kind]++;
+            }
+            this.gemCollected++;
+            this.awardCoins(value);
+            this.refreshEconomyWidget();
+            this.showMessage(`${t('game.gems')} +1 · ${t('game.coins')} +${value}`, '#8fe0bd');
+            playOptionalSound(this, 'GEM_COLLECT');
             return;
         }
 
         if (this.isMultiplayer)
         {
+            this.awardCoins(25);
             this.multiplayerSocket?.send(JSON.stringify({ type: 'claim-treasure' }));
             return;
         }
 
+        this.awardCoins(25);
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
         this.nearbyCollectible = undefined;
@@ -2339,8 +2704,134 @@ export class Game extends Phaser.Scene
         this.createVictoryModal();
     }
 
+    openClueMiniGame (collectible: Phaser.Physics.Arcade.Sprite)
+    {
+        if (this.gameModalOpen) return;
+        this.pauseForModal();
+        this.clueMiniGameOverlay = openSequenceMiniGame(
+            sourceRect =>
+            {
+                this.completeHintUnlock(collectible, sourceRect);
+            },
+            () =>
+            {
+                playOptionalSound(this, 'MINIGAME_FAIL');
+                this.clueMiniGameOverlay = undefined;
+                this.gameModalOpen = false;
+                this.game.canvas.focus();
+            },
+            () => playOptionalSound(this, 'MINIGAME_FAIL')
+        );
+    }
+
+    completeHintUnlock (
+        collectible: Phaser.Physics.Arcade.Sprite,
+        sourceRect: DOMRect
+    )
+    {
+        collectible.disableBody(true, true);
+        this.clueMiniGameOverlay = undefined;
+        this.gameModalOpen = false;
+        this.hintsFound++;
+        this.hintCounter.setText(t('game.hints', { found: this.hintsFound, total: this.totalHints }));
+        animateInventoryPickup(sourceRect, this.hintCounter.x, this.hintCounter.y);
+        playOptionalSound(this, 'MINIGAME_SUCCESS');
+        playOptionalSound(this, 'CLUE_COLLECT_FLY');
+        this.awardCoins(2);
+
+        if (this.hintsFound < this.hintPositions.length)
+        {
+            const nextRiddle = this.getClueText(this.clueRoute[this.hintsFound]);
+            this.revealHint(this.hintsFound);
+            this.hintStatus.setText(nextRiddle);
+            this.showMessage(t('game.newRiddle'), '#ffe28a');
+            this.showWaypoint(this.clueRoute[this.hintsFound].position);
+        }
+        else
+        {
+            this.revealFinalTreasure();
+            this.hintStatus.setText(this.isMultiplayer
+                ? t('game.finalRiddle')
+                : this.getClueText(this.clueRoute[this.hintsFound]));
+            this.showMessage(t('game.finalRiddleRevealed'), '#ffe28a');
+            this.showWaypoint(this.finalTreasurePosition);
+        }
+
+        playOptionalSound(this, 'clue_pickup');
+        this.game.canvas.focus();
+    }
+
+    enterInterior ()
+    {
+        this.mainMapPosition = { x: this.player.x, y: this.player.y };
+        this.interiorActive = true;
+        this.player.setPosition(this.interiorStart.x, this.interiorStart.y);
+        this.player.setVelocity(0, 0);
+        this.cameras.main.setBounds(
+            this.interiorStart.x - 90,
+            this.interiorStart.y - 90,
+            820,
+            640
+        );
+        this.showMessage(t('game.portalEnter'), '#8fe0bd');
+        playOptionalSound(this, 'PORTAL_ENTER');
+        this.syncMultiplayerPosition();
+    }
+
+    exitInterior ()
+    {
+        this.interiorActive = false;
+        this.player.setPosition(this.mainMapPosition.x, this.mainMapPosition.y);
+        this.player.setVelocity(0, 0);
+        this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
+        this.showMessage(t('game.portalExit'), '#8fe0bd');
+        playOptionalSound(this, 'PORTAL_EXIT');
+        this.syncMultiplayerPosition();
+    }
+
+    awardCoins (amount: number)
+    {
+        this.coins = Math.max(0, this.coins + amount);
+        this.refreshEconomyWidget();
+        if (!this.isMultiplayer) saveRunEconomy({ coins: this.coins, mapUnlocked: this.mapUnlocked });
+        this.syncEconomy();
+    }
+
+    refreshEconomyWidget ()
+    {
+        this.economyWidget?.update(this.coins, this.gemCounts, this.gemTarget);
+    }
+
+    syncEconomy ()
+    {
+        if (!this.isMultiplayer || this.multiplayerSocket?.readyState !== WebSocket.OPEN) return;
+        this.multiplayerSocket.send(JSON.stringify({
+            type: 'economy',
+            coins: this.coins,
+            gems: this.gemCollected,
+            mapUnlocked: this.mapUnlocked
+        }));
+    }
+
+    syncMultiplayerPosition ()
+    {
+        if (!this.isMultiplayer || this.multiplayerSocket?.readyState !== WebSocket.OPEN) return;
+        this.multiplayerSocket.send(JSON.stringify({
+            type: 'position',
+            x: this.player.x,
+            y: this.player.y,
+            hintsFound: this.hintsFound,
+            instance: this.interiorActive ? 'interior' : 'main',
+            character: this.registry.get('explorerCharacter') === 'female'
+                ? 'female'
+                : 'male'
+        }));
+    }
+
     createVictoryModal ()
     {
+        stopLoopingSfx();
+        stopSceneMusic();
         this.victoryModal?.remove();
         document.querySelectorAll<HTMLElement>('.victory-modal').forEach(element => element.remove());
         const overlay = document.createElement('div');
@@ -2520,6 +3011,8 @@ export class Game extends Phaser.Scene
 
     triggerGameOver ()
     {
+        stopSceneMusic();
+        stopLoopingSfx();
         this.gameComplete = true;
         this.player.setVelocity(0, 0);
         playOptionalSound(this, 'player_death');
@@ -2582,25 +3075,33 @@ export class Game extends Phaser.Scene
 
     update ()
     {
-        if (!this.player || this.gameComplete) return;
+        if (!this.player || this.gameComplete)
+        {
+            stopLoopingSfx();
+            return;
+        }
         if (this.portraitMode)
         {
             this.player.setVelocity(0, 0);
+            stopLoopingSfx();
             return;
         }
         if (!this.gameStarted)
         {
             this.player.setVelocity(0, 0);
+            stopLoopingSfx();
             return;
         }
-        if (this.gameModalOpen || this.mapOverlayOpen)
+        if (this.gameModalOpen || this.mapOverlayOpen || this.clueOverlayOpen)
         {
             this.player.setVelocity(0, 0);
+            stopLoopingSfx();
             return;
         }
         if (this.isChatInputFocused())
         {
             this.player.setVelocity(0, 0);
+            stopLoopingSfx();
             return;
         }
 
@@ -2643,10 +3144,16 @@ export class Game extends Phaser.Scene
             this.playerFacing = Math.atan2(y, x) + Math.PI / 2;
         }
         this.player.setVelocity(x, y);
-        if ((x !== 0 || y !== 0) && this.time.now - this.lastFootstepAt > 520)
+        if (x !== 0 || y !== 0)
         {
-            this.lastFootstepAt = this.time.now;
-            playOptionalSound(this, 'footstep');
+            playLoopingSfx(
+                this,
+                this.christmasMode ? 'FOOTSTEP_SNOW' : 'FOOTSTEP_GRASS'
+            );
+        }
+        else
+        {
+            stopLoopingSfx();
         }
         if (this.isMultiplayer && this.multiplayerSocket?.readyState === WebSocket.OPEN &&
             this.time.now - this.lastPositionSentAt >= 50)
@@ -2657,6 +3164,7 @@ export class Game extends Phaser.Scene
                 x: this.player.x,
                 y: this.player.y,
                 hintsFound: this.hintsFound,
+                instance: this.interiorActive ? 'interior' : 'main',
                 character: this.registry.get('explorerCharacter') === 'female'
                     ? 'female'
                     : 'male'
@@ -2760,11 +3268,16 @@ export class Game extends Phaser.Scene
                         label,
                         username: message.username,
                         hintsFound: message.hintsFound || 0,
-                        character
+                        character,
+                        instance: message.instance === 'interior' ? 'interior' : 'main'
                     };
                     this.remotePlayers.set(message.slot, remote);
                 }
                 remote.sprite.setPosition(message.x, message.y);
+                const localInstance = this.interiorActive ? 'interior' : 'main';
+                const visible = remote.instance === localInstance;
+                remote.sprite.setVisible(visible);
+                remote.label.setVisible(visible);
                 const character = message.character === 'female' ? 'female' : 'male';
                 if (remote.character !== character)
                 {
@@ -2774,6 +3287,9 @@ export class Game extends Phaser.Scene
                 remote.label.setPosition(message.x, message.y - 27);
                 remote.username = message.username;
                 remote.hintsFound = message.hintsFound || 0;
+                remote.instance = message.instance === 'interior' ? 'interior' : 'main';
+                remote.sprite.setVisible(remote.instance === (this.interiorActive ? 'interior' : 'main'));
+                remote.label.setVisible(remote.instance === (this.interiorActive ? 'interior' : 'main'));
                 remote.label.setText(t('game.playerLabel', {
                     username: message.username,
                     hints: message.hintsFound || 0,
@@ -2819,6 +3335,8 @@ export class Game extends Phaser.Scene
     showMultiplayerVictory (username: string)
     {
         if (this.gameComplete) return;
+        stopLoopingSfx();
+        stopSceneMusic();
         this.victoryUsername = username;
         this.gameComplete = true;
         this.player.setVelocity(0, 0);

@@ -1,6 +1,7 @@
 import { EventBus } from '../EventBus';
 import { Scene } from 'phaser';
-import { playOptionalSound } from '../soundManager';
+import { t } from '../i18n';
+import { playOptionalSound, stopLoopingSfx, stopSceneMusic } from '../soundManager';
 
 export class GameOver extends Scene
 {
@@ -18,19 +19,23 @@ export class GameOver extends Scene
 
     create ()
     {
+        stopSceneMusic();
+        stopLoopingSfx();
         this.camera = this.cameras.main;
         this.camera.setBackgroundColor(0x101b34);
 
         this.background = this.add.image(this.scale.width / 2, this.scale.height / 2, 'background');
         this.background.setAlpha(0.5).setDisplaySize(this.scale.width, this.scale.height);
 
-        this.gameOverText = this.add.text(this.scale.width / 2, this.scale.height * 0.36, 'GAME OVER', {
+        this.gameOverText = this.add.text(this.scale.width / 2, this.scale.height * 0.36, t('game.over'), {
             fontFamily: 'Arial Black', fontSize: 64, color: '#ffffff',
             stroke: '#000000', strokeThickness: 8,
             align: 'center'
         }).setOrigin(0.5).setDepth(100);
         this.reasonText = this.add.text(this.scale.width / 2, this.scale.height * 0.49,
-            this.registry.get('gameOverReason') || 'Game Over — Out of Lives!', {
+            this.registry.get('gameOverReason') || t('game.deathReason', {
+                reason: t('game.deathTrap')
+            }), {
                 fontFamily: 'Arial Black, sans-serif',
                 fontSize: '28px',
                 color: '#ffe28a',
@@ -38,10 +43,10 @@ export class GameOver extends Scene
                 wordWrap: { width: Math.min(700, this.scale.width - 40) }
             }).setOrigin(0.5).setDepth(100);
         this.returnButton = this.createButton(
-            this.scale.width * 0.38, this.scale.height * 0.66, 'RETURN TO MAIN MENU', () => this.changeScene()
+            this.scale.width * 0.38, this.scale.height * 0.66, t('game.mainMenu'), () => this.changeScene()
         );
         this.replayButton = this.createButton(
-            this.scale.width * 0.62, this.scale.height * 0.66, 'PLAY AGAIN', () => this.playAgain()
+            this.scale.width * 0.62, this.scale.height * 0.66, t('game.restart'), () => this.playAgain()
         );
         playOptionalSound(this, 'player_death');
 

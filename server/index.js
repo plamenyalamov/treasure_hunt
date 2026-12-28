@@ -128,7 +128,11 @@ wss.on('connection', socket => {
         x: null,
         y: null,
         hintsFound: 0,
-        character: 'male'
+        character: 'male',
+        instance: 'main',
+        coins: 0,
+        gems: 0,
+        mapUnlocked: false
     };
 
     socket.on('message', raw => {
@@ -197,6 +201,7 @@ wss.on('connection', socket => {
             player.y = y;
             player.hintsFound = Math.max(0, Math.min(5, Math.floor(Number(message.hintsFound) || 0)));
             player.character = message.character === 'female' ? 'female' : 'male';
+            player.instance = message.instance === 'interior' ? 'interior' : 'main';
             room.players.forEach(member =>
             {
                 if (member !== player) send(member.socket, {
@@ -206,7 +211,25 @@ wss.on('connection', socket => {
                     x,
                     y,
                     hintsFound: player.hintsFound,
-                    character: player.character
+                    character: player.character,
+                    instance: player.instance
+                });
+            });
+        } else if (message.type === 'economy') {
+            const coins = Number(message.coins);
+            const gems = Number(message.gems);
+            if (!Number.isFinite(coins) || !Number.isFinite(gems)) return;
+            player.coins = Math.max(0, Math.floor(coins));
+            player.gems = Math.max(0, Math.floor(gems));
+            player.mapUnlocked = message.mapUnlocked === true;
+            room.players.forEach(member =>
+            {
+                if (member !== player) send(member.socket, {
+                    type: 'economy',
+                    slot: player.slot,
+                    coins: player.coins,
+                    gems: player.gems,
+                    mapUnlocked: player.mapUnlocked
                 });
             });
         } else if (message.type === 'claim-treasure') {

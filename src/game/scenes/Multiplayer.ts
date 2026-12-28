@@ -1,8 +1,10 @@
 import { EventBus } from '../EventBus';
 import * as Phaser from 'phaser';
 import { localizeServerMessage, t } from '../i18n';
-import { playOptionalSound } from '../soundManager';
-import { applyTheme, createChristmasSky, getTheme } from '../theme';
+import { playOptionalSound, playSceneMusic, stopSceneMusic } from '../soundManager';
+import { createSettingsModal, SettingsModal } from '../settingsModal';
+import { applyTheme, createChristmasSky, getTheme, setTheme, Theme } from '../theme';
+import { adoptMenuShell, SharedMenuShell } from '../menuShell';
 
 type MatchInfo = {
     roomId: string;
@@ -38,6 +40,9 @@ export class Multiplayer extends Phaser.Scene
     joining = false;
     messageHandler?: (event: MessageEvent<string>) => void;
     selectedCharacter: 'male' | 'female' = 'male';
+    settingsModal?: SettingsModal;
+    themeToggle?: HTMLButtonElement;
+    sharedShell?: SharedMenuShell;
 
     constructor ()
     {
@@ -47,6 +52,7 @@ export class Multiplayer extends Phaser.Scene
     create ()
     {
         applyTheme(getTheme());
+        playSceneMusic(this, 'menu', getTheme() === 'christmas');
         const registryCharacter = this.registry.get('explorerCharacter');
         this.selectedCharacter = registryCharacter === 'male' || registryCharacter === 'female'
             ? registryCharacter
@@ -76,18 +82,7 @@ export class Multiplayer extends Phaser.Scene
         panel.dataset.theme = getTheme();
         panel.setAttribute('aria-labelledby', 'multiplayer-title');
         panel.innerHTML =
-            '<div class="multiplayer-lobby__backdrop" aria-hidden="true">' +
-            '<svg viewBox="0 0 1400 900" preserveAspectRatio="xMidYMid slice">' +
-            '<g class="multiplayer-lobby__ruins"><path d="M570 700h260l-34-70h-192Z"/>' +
-            '<path d="M610 630h180v-54H610Zm45-54h90v-46h-90Z"/>' +
-            '<path d="M670 520h50v-38h-50Z"/></g>' +
-            '<g class="multiplayer-lobby__palms"><path d="M90 900C120 710 145 540 205 350"/>' +
-            '<path d="M205 350c-95-55-142-36-188-5m188 5c-76-92-124-116-173-122m173 122c-25-120-3-169 29-208m-29 208c58-111 108-140 165-149m-165 149c91-67 151-68 206-42"/>' +
-            '<path d="M1310 900c-30-190-55-360-115-550"/>' +
-            '<path d="M1195 350c95-55 142-36 188-5m-188 5c76-92 124-116 173-122m-173 122c25-120 3-169-29-208m29 208c-58-111-108-140-165-149m165 149c-91-67-151-68-206-42"/></g>' +
-            '<g class="multiplayer-lobby__ferns"><path d="M0 900c120-70 210-92 320-38M1400 900c-120-70-210-92-320-38"/>' +
-            '<path d="M0 900c100-140 180-165 260-152M1400 900c-100-140-180-165-260-152"/></g>' +
-            '</svg></div>' +
+            '<div class="multiplayer-lobby__backdrop" aria-hidden="true"></div>' +
             '<div class="multiplayer-lobby__shell">' +
             '<header class="multiplayer-lobby__header">' +
             '<p class="multiplayer-lobby__eyebrow"></p>' +
@@ -107,6 +102,7 @@ export class Multiplayer extends Phaser.Scene
             '<p class="multiplayer-lobby__error" role="alert"></p>' +
             '<div class="multiplayer-lobby__actions">' +
             '<button type="submit" class="multiplayer-lobby__button multiplayer-lobby__button--primary"></button>' +
+            '<button type="button" class="multiplayer-lobby__button multiplayer-lobby__button--secondary" data-action="settings"></button>' +
             '<button type="button" class="multiplayer-lobby__button multiplayer-lobby__button--secondary" data-action="back"></button>' +
             '</div>' +
             '</form>' +
@@ -127,9 +123,23 @@ export class Multiplayer extends Phaser.Scene
             '</div>';
 
         panel.addEventListener('pointerdown', event => event.stopPropagation());
-        document.body.append(panel);
-        createChristmasSky(panel);
-        this.panel = panel;
+        const sharedShell = adoptMenuShell(
+            panel.querySelector<HTMLElement>('.multiplayer-lobby__shell')!,
+            'main-menu-actions--lobby'
+        );
+        if (sharedShell)
+        {
+            this.sharedShell = sharedShell;
+            this.panel = sharedShell.shell;
+            panel.remove();
+        }
+        else
+        {
+            document.body.append(panel);
+            this.createThemeToggle();
+            createChristmasSky(panel);
+            this.panel = panel;
+        }
         this.setupForm = panel.querySelector('.multiplayer-lobby__form')!;
         this.chatSection = panel.querySelector('.multiplayer-lobby__chat')!;
         this.statusElement = panel.querySelector('.multiplayer-lobby__status')!;
@@ -153,6 +163,12 @@ export class Multiplayer extends Phaser.Scene
             event.stopPropagation();
             playOptionalSound(this, 'ui_click');
             this.returnToMenu();
+        });
+        panel.querySelector<HTMLButtonElement>('[data-action="settings"]')!.addEventListener('click', event =>
+        {
+            event.stopPropagation();
+            playOptionalSound(this, 'ui_click');
+            this.openSettings();
         });
         panel.querySelectorAll<HTMLButtonElement>('[data-gender]').forEach(button =>
         {
@@ -181,6 +197,7 @@ export class Multiplayer extends Phaser.Scene
     refreshLocalizedUi ()
     {
         if (!this.panel) return;
+        this.refreshThemeToggle();
         const setText = (selector: string, text: string) =>
         {
             const element = this.panel?.querySelector(selector);
@@ -195,6 +212,7 @@ export class Multiplayer extends Phaser.Scene
         setText('[data-gender="female"]', t('preGame.female'));
         setText('.multiplayer-lobby__button--primary', t('multiplayer.join'));
         setText('[data-action="back"]', t('multiplayer.back'));
+        setText('[data-action="settings"]', t('menu.settings'));
         setText('.multiplayer-lobby__queue-title', t('multiplayer.lobbyTitle'));
         setText('.multiplayer-lobby__chat-send', t('multiplayer.send'));
         const genderGroup = this.panel.querySelector('.multiplayer-lobby__gender');
@@ -207,7 +225,58 @@ export class Multiplayer extends Phaser.Scene
         {
             this.statusElement.textContent = t('multiplayer.chooseUsername');
         }
+
         this.updateLobbyPreview(this.joining ? 1 : 0, 5);
+    }
+
+    createThemeToggle ()
+    {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'theme-toggle';
+        button.addEventListener('click', event =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            const nextTheme: Theme = getTheme() === 'christmas' ? 'jungle' : 'christmas';
+            setTheme(nextTheme);
+            playSceneMusic(this, 'menu', nextTheme === 'christmas');
+            playOptionalSound(this, 'THEME_TOGGLE');
+            this.refreshThemeToggle();
+        });
+        document.body.append(button);
+        this.themeToggle = button;
+        this.refreshThemeToggle();
+    }
+
+    refreshThemeToggle ()
+    {
+        if (!this.themeToggle) return;
+        const christmas = getTheme() === 'christmas';
+        this.themeToggle.classList.toggle('theme-toggle--christmas', christmas);
+        this.themeToggle.setAttribute('aria-pressed', String(christmas));
+        this.themeToggle.setAttribute('aria-label',
+            `${t('theme.toggle')}: ${christmas ? t('theme.christmas') : t('theme.jungle')}`);
+        this.themeToggle.innerHTML =
+            '<span class="theme-toggle__icon" aria-hidden="true">❄<i></i></span>' +
+            `<span class="theme-toggle__label">${christmas ? t('theme.christmas') : t('theme.jungle')}</span>` +
+            '<span class="theme-toggle__track"><i></i></span>';
+    }
+
+    openSettings ()
+    {
+        if (this.settingsModal) return;
+        playOptionalSound(this, 'MODAL_OPEN');
+        this.settingsModal = createSettingsModal(
+            this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc',
+            () => this.refreshLocalizedUi(),
+            () =>
+            {
+                playOptionalSound(this, 'MODAL_CLOSE');
+                this.settingsModal = undefined;
+                this.game.canvas.focus();
+            }
+        );
     }
 
     setCharacter (character: 'male' | 'female')
@@ -325,6 +394,7 @@ export class Multiplayer extends Phaser.Scene
             this.registry.set('multiplayerUsername', this.username);
             this.registry.set('multiplayerMatch', message.match);
             this.registry.set('multiplayerSocket', this.socket);
+            this.scene.stop('MainMenu');
             this.scene.start('Game');
         }
         else if (message.type === 'chat')
@@ -419,11 +489,24 @@ export class Multiplayer extends Phaser.Scene
 
     returnToMenu ()
     {
-        this.scene.start('MainMenu');
+        this.scene.stop();
     }
 
     cleanup ()
     {
+        const sharedShell = this.sharedShell;
+        if (sharedShell)
+        {
+            sharedShell.restore();
+            this.sharedShell = undefined;
+        }
+        else
+        {
+            stopSceneMusic();
+        }
+        this.themeToggle?.remove();
+        this.themeToggle = undefined;
+        this.settingsModal?.close();
         this.input.keyboard?.off('keydown-ESC', this.returnToMenu, this);
         if (this.socket && !this.matched)
         {
@@ -434,7 +517,7 @@ export class Multiplayer extends Phaser.Scene
             this.socket.removeEventListener('message', this.messageHandler);
         }
         this.socket = undefined;
-        this.panel?.remove();
+        if (!sharedShell) this.panel?.remove();
         this.panel = undefined;
     }
 }

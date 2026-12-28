@@ -4,7 +4,7 @@ import * as Phaser from 'phaser';
 import { EventBus } from '../EventBus';
 import { t } from '../i18n';
 import { createSettingsModal, SettingsModal } from '../settingsModal';
-import { playOptionalSound } from '../soundManager';
+import { playOptionalSound, playSceneMusic, stopSceneMusic } from '../soundManager';
 import { applyTheme, createChristmasSky, getTheme, setTheme, Theme } from '../theme';
 
 export class MainMenu extends Scene
@@ -16,6 +16,11 @@ export class MainMenu extends Scene
     menuDom?: HTMLDivElement;
     versionDom?: HTMLDivElement;
     themeToggle?: HTMLButtonElement;
+    logoImage?: HTMLImageElement;
+    christmasLogoImage?: HTMLImageElement;
+    menuBackgroundImage?: HTMLImageElement;
+    christmasMenuBackgroundImage?: HTMLImageElement;
+    menuBackground?: HTMLDivElement;
     snowDom?: HTMLDivElement;
     menuDomButtons: HTMLButtonElement[] = [];
     settingsModal?: SettingsModal;
@@ -29,10 +34,13 @@ export class MainMenu extends Scene
     create ()
     {
         applyTheme(getTheme());
+        playSceneMusic(this, 'menu', getTheme() === 'christmas');
         this.background = this.add.graphics().setDepth(-10);
         this.backgroundFar = this.add.graphics().setDepth(-9);
         this.backgroundNear = this.add.graphics().setDepth(-8);
-        this.drawBackground(this.scale.width, this.scale.height);
+        this.background.setVisible(false);
+        this.backgroundFar.setVisible(false);
+        this.backgroundNear.setVisible(false);
 
         this.menuButtons = [
             this.createMenuButton(t('menu.singleplayer'), () => this.startGame('single')),
@@ -41,18 +49,26 @@ export class MainMenu extends Scene
             this.createMenuButton(t('menu.quit'), () => this.quitGame())
         ];
         this.createDomMenuButtons();
+        this.createMenuBackground();
         this.createSnowOverlay();
         this.createThemeToggle();
         this.layoutMenu(this.scale.width, this.scale.height);
         this.scale.on('resize', this.handleResize, this);
         this.events.once('shutdown', () =>
         {
+            stopSceneMusic();
             this.scale.off('resize', this.handleResize, this);
             this.input.keyboard?.off('keydown-ESC', this.handleEscape, this);
             this.settingsModal?.close();
             this.menuDom?.remove();
             this.versionDom?.remove();
             this.themeToggle?.remove();
+            this.logoImage = undefined;
+            this.christmasLogoImage = undefined;
+            this.menuBackground?.remove();
+            this.menuBackground = undefined;
+            this.menuBackgroundImage = undefined;
+            this.christmasMenuBackgroundImage = undefined;
             this.snowDom?.remove();
         });
 
@@ -242,15 +258,27 @@ export class MainMenu extends Scene
     {
         const panel = document.createElement('div');
         panel.className = 'main-menu-actions';
-        const title = document.createElement('h1');
+        const title = document.createElement('div');
         title.className = 'main-menu-actions__title';
-        title.innerHTML =
-            'TREASURE HUN<span class="santa-t">T' +
-            '<svg class="santa-hat" viewBox="0 0 88 58" aria-hidden="true" focusable="false">' +
-            '<path class="santa-hat__red" d="M8 43C14 18 32 6 60 9c9 1 16 7 20 15-20-8-41-5-72 19Z"/>' +
-            '<path class="santa-hat__trim" d="M5 43c18-10 48-14 75-16l3 12C55 38 30 43 8 53Z"/>' +
-            '<circle class="santa-hat__pom" cx="78" cy="14" r="8"/>' +
-            '</svg></span>';
+        const jungleLogo = document.createElement('img');
+        jungleLogo.alt = 'Treasure Hunt';
+        jungleLogo.decoding = 'async';
+        jungleLogo.src = 'assets/logo_jungle.png';
+        jungleLogo.addEventListener('error', () =>
+        {
+            jungleLogo.removeAttribute('src');
+        });
+        const christmasLogo = document.createElement('img');
+        christmasLogo.alt = 'Treasure Hunt';
+        christmasLogo.decoding = 'async';
+        christmasLogo.src = 'assets/logo_christmas.png';
+        christmasLogo.addEventListener('error', () =>
+        {
+            christmasLogo.removeAttribute('src');
+        });
+        title.append(jungleLogo, christmasLogo);
+        this.logoImage = jungleLogo;
+        this.christmasLogoImage = christmasLogo;
         const actions = document.createElement('div');
         actions.className = 'main-menu-actions__buttons';
         const handlers = [
@@ -295,12 +323,43 @@ export class MainMenu extends Scene
         panel.append(title, actions);
         document.body.append(panel);
         this.menuDom = panel;
+        this.refreshThemeToggle();
 
         const version = document.createElement('div');
         version.className = 'main-menu-version';
-        version.textContent = 'V 0.9.5 beta (Christmas update🎄🎁🎅)';
+        version.textContent = 'V 0.9.6(bug fixes need more time to finish)';
         document.body.append(version);
         this.versionDom = version;
+    }
+
+    createMenuBackground ()
+    {
+        const container = document.createElement('div');
+        container.className = 'menu-background';
+        const jungleImage = document.createElement('img');
+        jungleImage.className = 'menu-background__image';
+        jungleImage.alt = '';
+        jungleImage.decoding = 'async';
+        jungleImage.src = 'assets/bg_jungle.png';
+        jungleImage.addEventListener('error', () =>
+        {
+            jungleImage.removeAttribute('src');
+        });
+        const christmasImage = document.createElement('img');
+        christmasImage.className = 'menu-background__image';
+        christmasImage.alt = '';
+        christmasImage.decoding = 'async';
+        christmasImage.src = 'assets/bg_christmas.png';
+        christmasImage.addEventListener('error', () =>
+        {
+            christmasImage.removeAttribute('src');
+        });
+        container.append(jungleImage, christmasImage);
+        document.body.append(container);
+        this.menuBackground = container;
+        this.menuBackgroundImage = jungleImage;
+        this.christmasMenuBackgroundImage = christmasImage;
+        this.refreshMenuBackground();
     }
 
     createThemeToggle ()
@@ -315,9 +374,10 @@ export class MainMenu extends Scene
             event.stopPropagation();
             const nextTheme: Theme = getTheme() === 'christmas' ? 'jungle' : 'christmas';
             setTheme(nextTheme);
+            playSceneMusic(this, 'menu', nextTheme === 'christmas');
             playOptionalSound(this, 'ui_click');
+            playOptionalSound(this, 'THEME_TOGGLE');
             this.refreshThemeToggle();
-            this.drawBackground(this.scale.width, this.scale.height);
         });
         document.body.append(button);
         this.themeToggle = button;
@@ -333,6 +393,13 @@ export class MainMenu extends Scene
     {
         if (!this.themeToggle) return;
         const christmas = getTheme() === 'christmas';
+        document.body.classList.toggle('theme-christmas', christmas);
+        document.body.classList.toggle('theme-jungle', !christmas);
+        document.body.dataset.theme = christmas ? 'christmas' : 'jungle';
+        this.refreshMenuBackground();
+        this.logoImage?.classList.toggle('menu-logo--hidden', christmas);
+        this.christmasLogoImage?.classList.toggle('menu-logo--hidden', !christmas);
+
         this.themeToggle.classList.toggle('theme-toggle--christmas', christmas);
         this.snowDom?.classList.toggle('main-menu-snow--visible', christmas);
         this.themeToggle.setAttribute('aria-pressed', String(christmas));
@@ -342,6 +409,16 @@ export class MainMenu extends Scene
             '<span class="theme-toggle__icon" aria-hidden="true">❄<i></i></span>' +
             `<span class="theme-toggle__label">${christmas ? t('theme.christmas') : t('theme.jungle')}</span>` +
             '<span class="theme-toggle__track"><i></i></span>';
+    }
+
+    refreshMenuBackground ()
+    {
+        const christmas = getTheme() === 'christmas';
+        this.menuBackgroundImage?.classList.toggle('menu-background__image--hidden', christmas);
+        this.christmasMenuBackgroundImage?.classList.toggle(
+            'menu-background__image--hidden',
+            !christmas
+        );
     }
 
     createMenuButton (label: string, action: () => void)
@@ -383,6 +460,7 @@ export class MainMenu extends Scene
         container.input!.cursor = 'pointer';
         container.on('pointerover', () =>
         {
+            playOptionalSound(this, 'UI_HOVER');
             drawButton('hover');
             this.tweens.killTweensOf(container);
             this.tweens.add({ targets: container, scale: container.getData('baseScale') * 1.025, duration: 120, ease: 'Sine.easeOut' });
@@ -408,22 +486,24 @@ export class MainMenu extends Scene
     {
         if (mode === 'multi')
         {
-            this.scene.start('Multiplayer');
+            this.scene.launch('Multiplayer');
             return;
         }
 
         this.registry.set('gameMode', mode);
-        this.scene.start('PreGame');
+        this.scene.launch('PreGame');
     }
 
     openSettings ()
     {
         if (this.settingsModal) return;
+        playOptionalSound(this, 'MODAL_OPEN');
         this.settingsModal = createSettingsModal(
             this.registry.get('deviceMode') === 'mobile' ? 'mobile' : 'pc',
             this.refreshMenuLabels,
             () =>
             {
+                playOptionalSound(this, 'MODAL_CLOSE');
                 this.settingsModal = undefined;
                 this.game.canvas.focus();
             }
